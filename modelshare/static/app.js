@@ -152,7 +152,7 @@ function labsTable() {
     { k: "spend_30d", t: "Est. spend, 30d", f: (l) => usd(l.spend_30d) },
     { k: "top", t: "Top model", l: 1, v: (l) => (mb[l.top_model] || {}).name || "", f: (l) => `<span class="name">${esc((mb[l.top_model] || {}).name || "–")}</span>` },
   ];
-  table($("labs"), "labs", cols, D.labs, (id) => { S.lab = id; $("mix-lab").value = id; labsTable(); mixChart(); launchChart(); });
+  table($("labs"), "labs", cols, D.labs, (id) => { S.lab = id; $("mix-lab").value = id; labsTable(); mixChart(); });
 }
 
 function historyMix(L) {
@@ -198,25 +198,179 @@ function shades(hex, n) {
   });
 }
 
-function launchChart() {
-  const key = S.metric, cum = $("cum").checked;
+const LV = { view: "day", log: true, lab: "" };
+
+function hsl(hex) {
+  const [r, g, b] = hex.match(/\w\w/g).map((x) => parseInt(x, 16) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (!d) return [0, 0, l * 100];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s * 100, l * 100];
+}
+// Lines keep their lab's color; a lab's other models get a slightly different shade and a dash.
+const DASH = ["solid", [8, 4], [2, 3], [10, 3, 2, 3], [4, 4]];
+function labShade(hex, k) {
+  if (!k) return hex;
+  const [h, s, l] = hsl(hex), step = [0, -10, 10, -18, 16][k] ?? 0;
+  return `hsl(${h.toFixed(0)} ${Math.max(s, 25).toFixed(0)}% ${Math.min(80, Math.max(14, l + step)).toFixed(0)}%)`;
+}
+
+function launchModels() {
   const start = D.dates[0];
-  const ms = D.models.filter((m) => m.created && m.created > start && m.share_month > 0.0015).sort((a, b) => b.share_month - a.share_month).slice(0, 14);
-  const series = ms.map((m, i) => {
+  const n = mob() ? 8 : 10;
+  return D.models.filter((m) => m.created && m.created > start && m.share_month > 0)
+    .sort((a, b) => b.share_month - a.share_month).slice(0, n);
+}
+
+function launchOption(forExport) {
+  const key = S.metric, cum = LV.view === "cum", lg = LV.log;
+  const ms = launchModels();
+  const rank = {};
+  const series = ms.map((m) => {
+    const k = (rank[m.lab] = (rank[m.lab] ?? -1) + 1);
+    const color = labShade(labMeta(m.lab).color, k);
     const i0 = D.dates.indexOf(m.created);
+    const raw = m[key].slice(Math.max(0, i0));
     let acc = 0;
-    const lg = $("logy").checked;
-    const pts = m[key].slice(Math.max(0, i0)).map((v, d) => { const y = cum ? (acc += v) : v; return [d, lg && y <= 0 ? null : y]; });
-    const own = S.lab && m.lab === S.lab;
-    return { name: m.name, type: "line", symbol: "none", smooth: 0.3, data: pts, lineStyle: { width: own ? 2.6 : 1.6, color: labMeta(m.lab).color, opacity: !S.lab || own ? 1 : 0.35 }, itemStyle: { color: labMeta(m.lab).color }, emphasis: { focus: "series" }, endLabel: { show: !mob() && i < 6, formatter: m.name, fontSize: 10, color: "#666" } };
+    const d0 = cum ? 0 : 1;
+    const pts = raw.slice(d0).map((v, i) => {
+      const d = i + d0, win = raw.slice(Math.max(d0, d - 6), d + 1);
+      const y = cum ? (acc += v) : sum(win) / win.length;
+      return [d, lg && y <= 0 ? null : y];
+    });
+    const on = !LV.lab || m.lab === LV.lab;
+    return {
+      name: m.name, type: "line", symbol: pts.filter((p) => p[1] != null).length === 1 ? "circle" : "none", smooth: 0.2, data: pts, z: on ? 3 : 1,
+      lineStyle: { width: on ? (k ? 2 : 2.8) : 1.2, color, opacity: on ? 1 : 0.18, type: DASH[k % DASH.length] },
+      itemStyle: { color }, emphasis: { focus: "series", lineStyle: { width: 3.4 } }, blur: { lineStyle: { opacity: 0.12 } },
+      endLabel: { show: forExport || !mob(), formatter: m.name, fontSize: forExport ? 14 : 11, color, fontWeight: 600, opacity: on ? 1 : 0.3, distance: 6, textBorderColor: "#fff", textBorderWidth: 3 },
+      meta: { lab: m.lab, created: m.created },
+    };
   });
-  mk("launch-chart").setOption({
-    ...base(), grid: { left: 8, right: mob() ? 10 : 110, top: 18, bottom: 26, containLabel: true },
-    tooltip: { ...base().tooltip, formatter: (p) => `<b>Day ${p[0].value[0]}</b><br>` + p.sort((a, b) => b.value[1] - a.value[1]).map((x) => `${x.marker}${esc(x.seriesName)} <b>${fmtv(x.value[1])}</b>`).join("<br>") },
-    xAxis: { type: "value", name: "days since release", nameLocation: "middle", nameGap: 22, nameTextStyle: { color: "#888", fontSize: 11 }, axisLabel: { color: "#888" }, splitLine: { show: false }, minInterval: 1 },
-    yAxis: { type: $("logy").checked ? "log" : "value", min: $("logy").checked ? (cum ? 1e3 : 100) : null, axisLabel: { color: "#888", formatter: fmtv }, splitLine: { lineStyle: { color: "#f0efea" } } },
+  const fs = forExport ? 14 : 11;
+  const ys = series.flatMap((x) => x.data.map((p) => p[1])).filter((y) => y > 0);
+  const floor = ys.length ? 10 ** Math.floor(Math.log10(Math.min(...ys))) : 1;
+  const yName = key === "spend" ? (cum ? "Total spend since release" : "Spend per day") : (cum ? "Total tokens since release" : "Tokens per day");
+  return {
+    ...base(), animation: !forExport,
+    grid: { left: forExport ? 40 : 8, right: forExport ? 210 : mob() ? 12 : 150, top: forExport ? 175 : 30, bottom: forExport ? 90 : mob() ? 122 : 34, containLabel: true },
+    legend: mob() && !forExport ? { selectedMode: false, bottom: 0, left: 0, right: 0, itemWidth: 22, itemHeight: 8, itemGap: 8, textStyle: { fontSize: 11 } } : { show: false },
+    tooltip: { ...base().tooltip, formatter: (p) => {
+      const d = p[0].value[0];
+      return `<div style="font-weight:600;margin-bottom:3px">Day ${d} after release</div>` + p.filter((x) => x.value[1] != null).sort((a, b) => b.value[1] - a.value[1]).map((x) => {
+        const s = series[x.seriesIndex].meta;
+        const on = new Date(day(s.created).getTime() + d * 864e5).toISOString().slice(0, 10);
+        return `<div style="display:flex;gap:14px;justify-content:space-between"><span>${x.marker}${esc(x.seriesName)} <span style="color:#999">${esc(short(on))}</span></span><b>${fmtv(x.value[1])}</b></div>`;
+      }).join("");
+    } },
+    xAxis: { type: "value", name: "Days since release", nameLocation: "middle", nameGap: 24, nameTextStyle: { color: "#666", fontSize: fs }, axisLabel: { color: "#888", fontSize: fs }, splitLine: { show: false }, minInterval: 1, min: 0, max: "dataMax", axisLine: { lineStyle: { color: "#ccc" } } },
+    yAxis: { type: lg ? "log" : "value", name: yName, nameTextStyle: { color: "#666", fontSize: fs, align: "left" }, min: lg ? floor : 0, axisLabel: { color: "#888", fontSize: fs, formatter: fmtv }, splitLine: { lineStyle: { color: "#f0efea" } } },
     series,
-  }, true);
+  };
+}
+
+function launchText() {
+  const key = S.metric, cum = LV.view === "cum";
+  const what = key === "spend" ? "spend" : "tokens";
+  const title = cum ? `Launch curves: total ${what} since release` : `Launch curves: daily ${what} after release`;
+  const sub = `Top ${launchModels().length} models on OpenRouter released since ${short(D.dates[0])}, ranked by share of 30-day spend. ` +
+    (cum ? "Each line starts on the model's release day." : "Each line starts the day after release, as a 7-day average.") + " Color shows the lab; a lab's second and third models are dashed and dotted.";
+  const note = (key === "spend"
+    ? "Daily spend is an estimate: tokens priced at OpenRouter list prices, scaled so each model's 30-day total matches OpenRouter's reported spend share. "
+    : "Tokens are input plus output tokens from OpenRouter's daily model activity. ") +
+    `Models released before ${short(D.dates[0])}, when this site's daily history starts, are left out.`;
+  return { title, sub, note };
+}
+
+function launchChart() {
+  const t = launchText();
+  $("launch-title").textContent = t.title;
+  $("launch-sub").textContent = t.sub;
+  $("launch-note").textContent = t.note;
+  const c = mk("launch-chart");
+  c.setOption(launchOption(false), true);
+  spreadLabels(c, 16);
+}
+
+// Shift end labels up or down so names that end near each other don't overlap.
+function spreadLabels(c, h) {
+  const opt = c.getOption();
+  const labs = opt.series.map((s, i) => {
+    const pts = s.data.filter((p) => p[1] != null);
+    if (!pts.length || !s.endLabel.show) return null;
+    const [x, y] = c.convertToPixel({ seriesIndex: i }, pts[pts.length - 1]);
+    return { i, x, y, w: 8 + s.name.length * h * 0.45, dy: 0 };
+  }).filter(Boolean).sort((a, b) => a.y - b.y);
+  const placed = [];
+  for (const l of labs) {
+    for (const p of placed) {
+      const xo = l.x < p.x + p.w && p.x < l.x + l.w;
+      if (xo && l.y + l.dy < p.y + p.dy + h) l.dy = p.y + p.dy + h - l.y;
+    }
+    placed.push(l);
+  }
+  if (labs.some((l) => l.dy)) c.setOption({ series: opt.series.map((_, i) => ({ endLabel: { offset: [0, (labs.find((l) => l.i === i) || {}).dy || 0] } })) });
+}
+
+function launchPng() {
+  const W = 1600, H = 900, t = launchText();
+  const el = document.createElement("div");
+  el.style.cssText = `position:fixed;left:-${W + 100}px;top:0;width:${W}px;height:${H}px`;
+  document.body.appendChild(el);
+  const c = echarts.init(el, null, { renderer: "canvas", width: W, height: H });
+  const thru = D.dates[D.dates.length - 1];
+  c.setOption({
+    ...launchOption(true), backgroundColor: "#fff",
+    title: [
+      { text: t.title, left: 40, top: 30, textStyle: { fontSize: 32, fontWeight: 650, color: "#1d1d1f" } },
+      { text: t.sub, left: 40, top: 80, textStyle: { fontSize: 16, lineHeight: 22, fontWeight: 400, color: "#6b6b70", width: W - 80, overflow: "break" } },
+      { text: `${t.note} Data through ${short(thru)}, ${thru.slice(0, 4)}. Source: OpenRouter public rankings, via ${location.host}.`, left: 40, top: H - 52, textStyle: { fontSize: 13, lineHeight: 18, fontWeight: 400, color: "#8a8a90", width: W - 80, overflow: "break" } },
+    ],
+  });
+  spreadLabels(c, 20);
+  const a = document.createElement("a");
+  a.href = c.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#fff" });
+  a.download = `launch-curves-${S.metric}-${LV.view}-${thru}.png`;
+  document.body.appendChild(a); a.click(); a.remove();
+  c.dispose(); el.remove();
+}
+
+function launchHash() {
+  const q = new URLSearchParams({ metric: S.metric, view: LV.view, log: LV.log ? "1" : "0" });
+  if (LV.lab) q.set("lab", LV.lab);
+  return "#launch-curves?" + q.toString();
+}
+
+function launchFromHash() {
+  const h = location.hash;
+  if (!h.startsWith("#launch-curves")) return;
+  const q = new URLSearchParams(h.split("?")[1] || "");
+  if (q.get("view") === "cum") LV.view = "cum";
+  if (q.get("log") === "0") LV.log = false;
+  if (q.get("lab") && D.lab_meta[q.get("lab")]) LV.lab = q.get("lab");
+  if (q.get("metric") === "tokens") S.metric = "tokens";
+  const pick = (ctl, v) => document.querySelectorAll(`.seg[data-ctl="${ctl}"] button`).forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  pick("launchview", LV.view); pick("metric", S.metric);
+  $("logy").checked = LV.log;
+}
+
+function wireLaunch() {
+  const sel = $("launch-lab");
+  D.labs.filter((l) => l.id !== "other").forEach((l) => sel.add(new Option(l.name, l.id)));
+  launchFromHash();
+  sel.value = LV.lab;
+  sel.onchange = () => { LV.lab = sel.value; launchChart(); };
+  $("logy").onchange = () => { LV.log = $("logy").checked; launchChart(); };
+  $("launch-png").onclick = launchPng;
+  $("launch-link").onclick = () => {
+    const url = location.origin + location.pathname + launchHash();
+    history.replaceState(null, "", launchHash());
+    const done = () => { $("launch-link").textContent = "Link copied"; setTimeout(() => ($("launch-link").textContent = "Copy link"), 1600); };
+    if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, () => window.prompt("Copy this link", url));
+    else window.prompt("Copy this link", url);
+  };
+  if (location.hash.startsWith("#launch-curves")) setTimeout(() => $("launch-curves").scrollIntoView(), 0);
 }
 
 function taskChart() {
@@ -306,6 +460,7 @@ function wire() {
   document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || b.disabled) return;
     seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    if (seg.dataset.ctl === "launchview") { LV.view = b.dataset.v; launchChart(); return; }
     S[seg.dataset.ctl] = b.dataset.v;
     if (seg.dataset.ctl === "range") mixChart();
     if (seg.dataset.ctl === "metric") { mixChart(); launchChart(); taskChart(); }
@@ -315,8 +470,8 @@ function wire() {
   const sel = $("mix-lab"), ml = $("model-lab");
   D.labs.forEach((l) => { sel.add(new Option(l.name, l.id)); ml.add(new Option(l.name, l.id)); });
   sel.value = S.lab = D.labs[0].id;
-  sel.onchange = () => { S.lab = sel.value; labsTable(); mixChart(); launchChart(); };
-  $("cum").onchange = launchChart; $("logy").onchange = launchChart;
+  sel.onchange = () => { S.lab = sel.value; labsTable(); mixChart(); };
+  wireLaunch();
   $("more").onclick = () => { S.all = !S.all; modelsTable(); };
   $("q").oninput = modelsTable; ml.onchange = modelsTable;
   let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => { Object.values(charts).forEach((c) => c.resize()); renderAll(); }, 150); });

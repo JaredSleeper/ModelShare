@@ -117,6 +117,17 @@ def test_prices_ignore_batch_variant_sharing_the_slug():
         assert compute._prices({"models": models})["x/m-1"] == {"prompt": "0.000002"}
 
 
+def test_catalog_names_ignore_batch_variant_sharing_the_permaslug():
+    base = {"permaslug": "x/m-1", "name": "X: M", "short_name": "M"}
+    batch = {"permaslug": "x/m-1", "name": "X: M (batch)", "short_name": "M (batch)"}
+    models = [{"id": "x/m", "name": "X: M"}, {"id": "x/m:batch", "name": "X: M (batch)"}]
+    for catalog in ([base, batch], [batch, base]):
+        cat = compute._catalog({"models": models, "catalog": catalog})
+        assert compute._model_name("x/m-1", cat) == "M"
+        cat = compute._catalog({"models": [], "catalog": catalog})
+        assert compute._model_name("x/m-1", cat) == "M"
+
+
 def test_build_reprices_stored_rows_and_keeps_day_shares():
     bundle = json.loads(FIXTURE.read_text())
     priced = set(compute._prices(bundle))

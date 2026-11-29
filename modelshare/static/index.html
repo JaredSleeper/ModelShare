@@ -42,20 +42,29 @@
     <div id="mix-chart" class="chart"></div>
   </section>
 
-  <section class="card two">
-    <div>
-      <div class="bar">
-        <h2>Launch curves</h2>
-        <div class="controls"><label class="chk"><input type="checkbox" id="cum"> Cumulative</label><label class="chk"><input type="checkbox" id="logy" checked> Log scale</label></div>
+  <section class="card" id="launch-curves">
+    <div class="bar">
+      <div>
+        <h2 id="launch-title">Launch curves</h2>
+        <p id="launch-sub" class="sub"></p>
       </div>
-      <div id="launch-chart" class="chart"></div>
-      <p class="note">Models released in the last 30 days, by days since release.</p>
+      <div class="controls">
+        <div class="seg" data-ctl="launchview"><button data-v="day" class="on">Per day</button><button data-v="cum">Cumulative</button></div>
+        <label class="chk"><input type="checkbox" id="logy" checked> Log scale</label>
+        <select id="launch-lab" aria-label="Highlight a lab"><option value="">All labs</option></select>
+      </div>
     </div>
-    <div>
-      <div class="bar"><h2 id="task-title">Spend share by task</h2></div>
-      <div id="task-chart" class="chart taskchart"></div>
-      <p id="task-note" class="note"></p>
+    <div id="launch-chart" class="chart launch"></div>
+    <div class="bar foot-bar">
+      <p id="launch-note" class="note"></p>
+      <div class="controls"><button id="launch-png" class="btn" type="button">Download image</button><button id="launch-link" class="btn" type="button">Copy link</button></div>
     </div>
+  </section>
+
+  <section class="card">
+    <div class="bar"><h2 id="task-title">Spend share by task</h2></div>
+    <div id="task-chart" class="chart taskchart"></div>
+    <p id="task-note" class="note"></p>
   </section>
 
   <section class="card">
