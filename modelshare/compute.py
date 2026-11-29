@@ -194,10 +194,17 @@ def build(bundle: dict, stored_daily: list[dict]) -> tuple[dict, list[dict]]:
 
 
 def _catalog(bundle: dict) -> dict[str, dict]:
-    out = {}
-    for c in bundle.get("catalog") or []:
+    # Variants such as "(batch)" share the base model's permaslug; keep the base entry.
+    variants = {m.get("name") for m in bundle.get("models") or [] if ":" in m["id"]}
+
+    def is_variant(c: dict) -> bool:
+        name = c.get("name") or ""
+        return name in variants or name.endswith(("(batch)", "(free)"))
+
+    out: dict[str, dict] = {}
+    for c in sorted(bundle.get("catalog") or [], key=is_variant):
         if c.get("permaslug"):
-            out[c["permaslug"]] = c
+            out.setdefault(c["permaslug"], c)
     return out
 
 
