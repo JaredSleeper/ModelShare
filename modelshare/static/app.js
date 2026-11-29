@@ -233,14 +233,15 @@ function launchOption(forExport) {
     const i0 = D.dates.indexOf(m.created);
     const raw = m[key].slice(Math.max(0, i0));
     let acc = 0;
-    const pts = raw.map((v, d) => {
-      const win = raw.slice(Math.max(0, d - 6), d + 1);
+    const d0 = cum ? 0 : 1;
+    const pts = raw.slice(d0).map((v, i) => {
+      const d = i + d0, win = raw.slice(Math.max(d0, d - 6), d + 1);
       const y = cum ? (acc += v) : sum(win) / win.length;
       return [d, lg && y <= 0 ? null : y];
-    }).slice(cum ? 0 : 1);
+    });
     const on = !LV.lab || m.lab === LV.lab;
     return {
-      name: m.name, type: "line", symbol: "none", smooth: 0.2, data: pts, z: on ? 3 : 1,
+      name: m.name, type: "line", symbol: pts.filter((p) => p[1] != null).length === 1 ? "circle" : "none", smooth: 0.2, data: pts, z: on ? 3 : 1,
       lineStyle: { width: on ? (k ? 2 : 2.8) : 1.2, color, opacity: on ? 1 : 0.18, type: DASH[k % DASH.length] },
       itemStyle: { color }, emphasis: { focus: "series", lineStyle: { width: 3.4 } }, blur: { lineStyle: { opacity: 0.12 } },
       endLabel: { show: forExport || !mob(), formatter: m.name, fontSize: forExport ? 14 : 11, color, fontWeight: 600, opacity: on ? 1 : 0.3, distance: 6, textBorderColor: "#fff", textBorderWidth: 3 },
@@ -254,7 +255,7 @@ function launchOption(forExport) {
   return {
     ...base(), animation: !forExport,
     grid: { left: forExport ? 40 : 8, right: forExport ? 210 : mob() ? 12 : 150, top: forExport ? 175 : 30, bottom: forExport ? 90 : mob() ? 122 : 34, containLabel: true },
-    legend: mob() && !forExport ? { bottom: 0, left: 0, right: 0, itemWidth: 22, itemHeight: 8, itemGap: 8, textStyle: { fontSize: 11 } } : { show: false },
+    legend: mob() && !forExport ? { selectedMode: false, bottom: 0, left: 0, right: 0, itemWidth: 22, itemHeight: 8, itemGap: 8, textStyle: { fontSize: 11 } } : { show: false },
     tooltip: { ...base().tooltip, formatter: (p) => {
       const d = p[0].value[0];
       return `<div style="font-weight:600;margin-bottom:3px">Day ${d} after release</div>` + p.filter((x) => x.value[1] != null).sort((a, b) => b.value[1] - a.value[1]).map((x) => {
