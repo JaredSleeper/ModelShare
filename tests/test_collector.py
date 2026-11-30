@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 from collections import defaultdict
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -227,3 +228,53 @@ def test_next_run_after_uses_utc_schedule(monkeypatch):
     t = collector.next_run_after(datetime(2026, 11, 30, 12, 50, tzinfo=UTC))
     assert t == datetime(2026, 12, 1, 0, 50, tzinfo=UTC)
     assert collector._interval_seconds() == 12 * 3600
+
+
+@pytest.mark.asyncio
+async def test_backfill_byok_fills_old_rows_from_snapshots_then_model_fractions(monkeypatch):
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://postgres:postgres@localhost:5436/modelshare_test"
+    )
+    pool = await db.open_pool()
+    async with pool.acquire() as connection:
+        await connection.execute(
+            "TRUNCATE snapshots, daily, runs, day_rank_shares RESTART IDENTITY"
+        )
+        rows = [
+            ("2026-10-01", 1000, 100, 0, 0),
+            ("2026-10-10", 2000, 200, 0, 0),
+            ("2026-10-20", 3000, 300, 0, 0),
+        ]
+        await connection.executemany(
+            """
+            INSERT INTO daily (date, permaslug, variant, author, prompt, completion, cached,
+                               reasoning, byok_prompt, byok_completion, requests, est_usd,
+                               spend_usd)
+            VALUES ($1, 'anthropic/x', 'standard', 'anthropic', $2, $3, 0, 0, $4, $5, 1, 1, 1)
+            """,
+            [(date.fromisoformat(d), p, c, bp, bc) for d, p, c, bp, bc in rows],
+        )
+        activity = {
+            "anthropic/x": [
+                {
+                    "date": "2026-10-10 00:00:00",
+                    "variant": "standard",
+                    "total_byok_prompt_tokens": 500,
+                    "total_byok_completion_tokens": 20,
+                }
+            ]
+        }
+        await connection.execute(
+            "INSERT INTO snapshots (seconds, n_models, errors, bundle) VALUES (1, 1, '[]', $1)",
+            json.dumps({"activity": activity}),
+        )
+        await connection.execute("UPDATE daily SET byok_prompt = 900 WHERE date = '2026-10-20'")
+        await collector._backfill_byok(connection)
+        got = {
+            r["date"].isoformat(): (r["byok_prompt"], r["byok_completion"])
+            for r in await connection.fetch("SELECT * FROM daily")
+        }
+    await db.close_pool()
+    assert got["2026-10-10"] == (500, 20)
+    assert got["2026-10-20"] == (900, 0)
+    assert got["2026-10-01"] == (250, 10)
