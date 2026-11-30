@@ -126,7 +126,7 @@ async def export_csv() -> Response:
     rows = await db.get_pool().fetch(
         """
         SELECT date, author, permaslug, variant, prompt, completion, cached,
-               requests, est_usd, spend_usd
+               requests, est_usd, spend_usd, byok_usd
         FROM daily
         ORDER BY date, author, permaslug, variant
         """
@@ -145,6 +145,7 @@ async def export_csv() -> Response:
             "requests",
             "est_usd",
             "spend_usd",
+            "byok_usd",
         ]
     )
     for row in rows:
@@ -160,6 +161,7 @@ async def export_csv() -> Response:
                 row["requests"],
                 row["est_usd"],
                 row["spend_usd"],
+                row["byok_usd"],
             ]
         )
     return Response(

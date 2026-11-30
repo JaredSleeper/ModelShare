@@ -68,7 +68,8 @@ async def _load_daily(connection: asyncpg.Connection) -> list[dict]:
     rows = await connection.fetch(
         """
         SELECT date::text AS date, permaslug, variant, author, prompt, completion,
-               cached, reasoning, byok_prompt, byok_completion, requests, est_usd, spend_usd
+               cached, reasoning, byok_prompt, byok_completion, requests, est_usd, spend_usd,
+               byok_usd
         FROM daily
         ORDER BY date, author, permaslug, variant
         """
@@ -131,6 +132,7 @@ async def _upsert_daily(connection: asyncpg.Connection, rows: list[dict]) -> Non
             row["requests"],
             row["est_usd"],
             row["spend_usd"],
+            row.get("byok_usd") or 0.0,
         )
         for row in rows
     ]
@@ -138,8 +140,8 @@ async def _upsert_daily(connection: asyncpg.Connection, rows: list[dict]) -> Non
         """
         INSERT INTO daily (
             date, permaslug, variant, author, prompt, completion, cached, reasoning,
-            byok_prompt, byok_completion, requests, est_usd, spend_usd
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            byok_prompt, byok_completion, requests, est_usd, spend_usd, byok_usd
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (date, permaslug, variant) DO UPDATE SET
             author = EXCLUDED.author,
             prompt = EXCLUDED.prompt,
@@ -151,6 +153,7 @@ async def _upsert_daily(connection: asyncpg.Connection, rows: list[dict]) -> Non
             requests = EXCLUDED.requests,
             est_usd = EXCLUDED.est_usd,
             spend_usd = EXCLUDED.spend_usd,
+            byok_usd = EXCLUDED.byok_usd,
             updated_at = now()
         """,
         values,

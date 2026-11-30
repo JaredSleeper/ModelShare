@@ -5,6 +5,9 @@ and output tokens at OpenRouter's catalog prices, leaving out bring-your-own-key
 tokens, which OpenRouter's spend rankings don't count) is scaled so the model's
 30-day total matches OpenRouter's reported 30-day spend share. Days with a saved
 OpenRouter one-day ranking are then split between models by those shares.
+Bring-your-own-key spend is added back at each row's rate for the daily charts
+and dollar totals (as in OpenRouter's own "dollars spent" charts), but not for
+the weekly history or monthly download, which join reported spend without it.
 Shares are OpenRouter's; absolute dollars are list-price estimates.
 """
 
@@ -89,6 +92,19 @@ def list_cost(row: dict, price: dict) -> float:
     byok_c = min(int(row.get("byok_completion") or 0), completion)
     paid = (prompt - byok_p) / prompt if prompt else 0.0
     return ((prompt - cached) * pp + cached * cr) * paid + (completion - byok_c) * cp
+
+
+def byok_usd(row: dict, price: dict | None) -> float:
+    """Bring-your-own-key spend: those tokens priced at the row's own estimated
+    $/list-$ rate. Paid to providers through users' own keys, so OpenRouter's
+    spend rankings leave it out but its "dollars spent" charts include it."""
+    if not price:
+        return 0.0
+    billed = list_cost(row, price)
+    full = list_cost({**row, "byok_prompt": 0, "byok_completion": 0}, price)
+    if billed <= 0 or full <= billed:
+        return 0.0
+    return (row.get("spend_usd") or 0.0) * (full - billed) / billed
 
 
 def day_anchor(bundle: dict) -> tuple[str, dict[str, float]] | None:
@@ -261,6 +277,11 @@ def build(
     for k, r in merged.items():
         if k not in fresh_keys and abs(r["spend_usd"] - before[k]) > 1e-9 * max(before[k], 1.0):
             out.setdefault(k, r)
+    for k, r in merged.items():
+        old = r.get("byok_usd") or 0.0
+        r["byok_usd"] = byok_usd(r, prices.get(r["permaslug"]))
+        if abs(r["byok_usd"] - old) > 1e-9 * max(old, 1.0):
+            out.setdefault(k, r)
     data = payload(bundle, rows)
     data["anchored_days"] = anchored
     return data, list(out.values())
@@ -303,9 +324,10 @@ def payload(bundle: dict, rows: list[dict]) -> dict:
         i = di[r["date"]]
         lab = lab_of(r["author"] or author_of(r["permaslug"]))
         t = int(r["prompt"]) + int(r["completion"])
-        lab_spend[lab][i] += r["spend_usd"] or 0.0
+        usd = (r["spend_usd"] or 0.0) + (r.get("byok_usd") or 0.0)
+        lab_spend[lab][i] += usd
         lab_tok[lab][i] += t
-        model_spend[r["permaslug"]][i] += r["spend_usd"] or 0.0
+        model_spend[r["permaslug"]][i] += usd
         model_tok[r["permaslug"]][i] += t
 
     off = {v: _official(bundle["spend"][v]) for v in ("day", "week", "month")}

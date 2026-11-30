@@ -227,3 +227,30 @@ def test_next_run_after_uses_utc_schedule(monkeypatch):
     t = collector.next_run_after(datetime(2026, 11, 30, 12, 50, tzinfo=UTC))
     assert t == datetime(2026, 12, 1, 0, 50, tzinfo=UTC)
     assert collector._interval_seconds() == 12 * 3600
+
+
+def test_byok_usd_prices_byok_tokens_at_the_rows_own_rate():
+    price = {"prompt": "0.000002", "completion": "0.00001"}
+    row = {"prompt": 1000, "completion": 100, "byok_prompt": 250, "byok_completion": 25}
+    row["spend_usd"] = 3.0
+    assert compute.byok_usd(row, price) == pytest.approx(1.0)
+    assert compute.byok_usd(dict(row, byok_prompt=0, byok_completion=0), price) == 0.0
+    assert compute.byok_usd(row, None) == 0.0
+
+
+def test_payload_dollars_include_byok_but_monthly_does_not():
+    bundle = json.loads(FIXTURE.read_text())
+    payload, rows = compute.build(bundle, [])
+    byok = sum(r["byok_usd"] for r in rows)
+    billed = sum(r["spend_usd"] for r in rows)
+    assert byok > 0
+    charted = sum(sum(lab["spend"]) for lab in payload["labs"])
+    assert charted == pytest.approx(billed + byok, rel=1e-3)
+    live = [
+        {"date": f"2026-09-{d:02d}", "author": "anthropic", "permaslug": "anthropic/x"}
+        | {"spend_usd": 1.0, "byok_usd": 5.0}
+        for d in range(1, 31)
+    ]
+    live.append(dict(live[0], date="2026-10-01"))
+    months = compute.monthly([], [], live)
+    assert months[-1]["labs"]["anthropic"] == pytest.approx(30.0)
