@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS runs (
 
 ALTER TABLE daily ADD COLUMN IF NOT EXISTS byok_prompt BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE daily ADD COLUMN IF NOT EXISTS byok_completion BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE daily DROP COLUMN IF EXISTS byok_usd;
 
 -- day_shares was filled by a rule that misread the hourly window's row dates.
 DROP TABLE IF EXISTS day_shares;

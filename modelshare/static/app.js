@@ -453,7 +453,7 @@ function mtdTable() {
   const tot = sum(rows.map((l) => l.mtd));
   const month = day(last).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
   $("mtd-title").textContent = `${month} spend to date`;
-  $("mtd-sub").textContent = `${short(D.dates[from])}–${short(last)} (${days} complete UTC days). Estimates at list prices, including bring-your-own-key spend.`;
+  $("mtd-sub").textContent = `${short(D.dates[from])}–${short(last)} (${days} complete UTC days). List-price estimates scaled to OpenRouter's reported spend shares, without bring-your-own-key spend.`;
   const tr = (l, name) => `<tr><td class="l">${name}</td><td>${usd(l.mtd)}</td><td>${pct(l.mtd / tot)}</td><td>${usd(l.mtd / days)}</td></tr>`;
   $("mtd").innerHTML = `<thead><tr><th class="l">Company</th><th>Est. spend</th><th>Share</th><th>Per day</th></tr></thead>` +
     `<tbody>${rows.map((l) => tr(l, `<span class="dot" style="background:${l.color}"></span>${esc(l.name)}`)).join("")}</tbody>` +
