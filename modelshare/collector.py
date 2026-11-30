@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import time
+from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -111,6 +112,81 @@ async def _backfill_anchors(connection: asyncpg.Connection) -> None:
         day = json.loads(row["day"]) if isinstance(row["day"], str) else row["day"]
         if row["fetched_at"] and day:
             await _save_anchor(connection, {"fetched_at": row["fetched_at"], "spend": {"day": day}})
+
+
+async def _backfill_byok(connection: asyncpg.Connection) -> None:
+    """Fill in BYOK token counts on rows saved before they were stored, so the next
+    build re-prices those days without BYOK: from retained snapshots where they
+    cover the day, otherwise from the model's BYOK fraction over its first
+    recorded week."""
+    cutoff = await connection.fetchval(
+        "SELECT min(date) FROM daily WHERE byok_prompt > 0 OR byok_completion > 0"
+    )
+    if cutoff is None:
+        return
+    rows = await connection.fetch(
+        """
+        SELECT date, permaslug, variant, author, prompt, completion FROM daily
+        WHERE date < $1 AND byok_prompt = 0 AND byok_completion = 0
+        """,
+        cutoff,
+    )
+    if not rows:
+        return
+    known: dict[tuple, tuple[int, int]] = {}
+    for snap in await connection.fetch("SELECT bundle->'activity' AS a FROM snapshots ORDER BY id"):
+        activity = json.loads(snap["a"]) if isinstance(snap["a"], str) else snap["a"]
+        for slug, acts in (activity or {}).items():
+            for a in acts or []:
+                bp = int(a.get("total_byok_prompt_tokens") or 0)
+                bc = int(a.get("total_byok_completion_tokens") or 0)
+                if a.get("date") and (bp or bc):
+                    known[(a["date"][:10], slug, a.get("variant") or "standard")] = (bp, bc)
+
+    filled = {}
+    for r in rows:
+        k = (r["date"].isoformat(), r["permaslug"], r["variant"])
+        if k in known:
+            filled[k] = known[k]
+    first = min([date.fromisoformat(k[0]) for k in filled] + [cutoff])
+    sample = await connection.fetch(
+        """
+        SELECT date, permaslug, variant, author, prompt, completion, byok_prompt, byok_completion
+        FROM daily WHERE date >= $1 AND date < $2
+        """,
+        first,
+        first + timedelta(days=7),
+    )
+    tot: dict[tuple, list[int]] = defaultdict(lambda: [0, 0, 0, 0])
+    for r in sample:
+        bp, bc = filled.get(
+            (r["date"].isoformat(), r["permaslug"], r["variant"]),
+            (r["byok_prompt"], r["byok_completion"]),
+        )
+        for key in ((r["permaslug"], r["variant"]), r["author"]):
+            t = tot[key]
+            t[0] += r["prompt"]
+            t[1] += bp
+            t[2] += r["completion"]
+            t[3] += bc
+    for r in rows:
+        k = (r["date"].isoformat(), r["permaslug"], r["variant"])
+        if k in filled:
+            continue
+        t = tot.get((r["permaslug"], r["variant"])) or tot.get(r["author"])
+        if not t:
+            continue
+        bp = round(r["prompt"] * t[1] / t[0]) if t[0] else 0
+        bc = round(r["completion"] * t[3] / t[2]) if t[2] else 0
+        if bp or bc:
+            filled[k] = (bp, bc)
+    await connection.executemany(
+        """
+        UPDATE daily SET byok_prompt = $4, byok_completion = $5, updated_at = now()
+        WHERE date = $1 AND permaslug = $2 AND variant = $3
+        """,
+        [(date.fromisoformat(k[0]), k[1], k[2], bp, bc) for k, (bp, bc) in filled.items()],
+    )
 
 
 async def _upsert_daily(connection: asyncpg.Connection, rows: list[dict]) -> None:
@@ -261,9 +337,11 @@ async def restore_cache() -> None:
         if isinstance(bundle, str):
             bundle = json.loads(bundle)
         await _backfill_anchors(connection)
+        await _backfill_byok(connection)
         anchors = await _load_anchors(connection)
         daily_rows = await _load_daily(connection)
-    payload, _ = _build(bundle, daily_rows, anchors)
+        payload, changed = _build(bundle, daily_rows, anchors)
+        await _upsert_daily(connection, changed)
     _set_cache(payload)
 
 
