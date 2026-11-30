@@ -108,7 +108,7 @@ function mainChart() {
     xs = D.dates;
     series = D.labs.map((l) => ({ name: l.name, color: l.color, data: l[metric] }));
     const w = D.windows.month;
-    $("main-note").textContent = `Daily, ${short(w[0])} to ${short(w[1])}. ` + (metric === "spend" ? "Dollar amounts are list-price estimates scaled to OpenRouter's reported spend shares, including bring-your-own-key spend." : "Input plus output tokens.");
+    $("main-note").textContent = `Daily, ${short(w[0])} to ${short(w[1])}. ` + (metric === "spend" ? "Dollar amounts are list-price estimates scaled to OpenRouter's reported spend shares." : "Input plus output tokens.");
   }
   stacked("main-chart", xs, series, { fmt: metric === "spend" ? usd : tok });
 }
@@ -277,7 +277,7 @@ function launchText() {
   const sub = `Top ${launchModels().length} models on OpenRouter released since ${short(D.dates[0])}, ranked by share of 30-day spend. ` +
     (cum ? "Each line starts on the model's release day." : "Each line starts the day after release, as a 7-day average.") + " Color shows the lab; a lab's second and third models are dashed and dotted.";
   const note = (key === "spend"
-    ? "Daily spend is an estimate: tokens priced at OpenRouter list prices, scaled to OpenRouter's reported spend shares for the day where saved, otherwise for 30 days, plus bring-your-own-key spend. "
+    ? "Daily spend is an estimate: tokens priced at OpenRouter list prices, scaled to OpenRouter's reported spend shares for the day where saved, otherwise for 30 days. "
     : "Tokens are input plus output tokens from OpenRouter's daily model activity. ") +
     `Models released before ${short(D.dates[0])}, when this site's daily history starts, are left out.`;
   return { title, sub, note };
