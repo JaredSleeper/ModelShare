@@ -9,7 +9,7 @@ Shares are OpenRouter's; absolute dollars are list-price estimates.
 """
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cache
 
 from modelshare import archive
@@ -93,20 +93,26 @@ def list_cost(row: dict, price: dict) -> float:
 
 def day_anchor(bundle: dict) -> tuple[str, dict[str, float]] | None:
     """OpenRouter's spend share by model for one whole UTC day, if the bundle's
-    one-day ranking covers exactly one: either a single daily bucket, or hourly
-    buckets from midnight (a fetch during the first hour of the next day)."""
+    one-day ranking covers exactly one.
+
+    The ranking is either a single daily bucket (every row dated the same
+    midnight, at least a day before the fetch) or the last 24 hourly buckets,
+    where each row is dated by the model's latest active hour, so the newest
+    row date is the window's last hour. Only a window ending at 23:00 is a day.
+    """
     rows = [r for r in bundle["spend"].get("day") or [] if r.get("date")]
-    if not rows:
+    fetched = bundle.get("fetched_at")
+    if not rows or not fetched:
         return None
-    days = {_d(r["date"]) for r in rows}
-    first = min(r["date"] for r in rows)
-    if len(days) != 1 or first[11:13] not in ("", "00"):
-        return None
-    day = days.pop()
-    if day >= _d(bundle.get("fetched_at")):
+    stamps = {r["date"][:19].replace("T", " ") for r in rows}
+    last = max(stamps)
+    fetched_at = datetime.fromisoformat(fetched)
+    end = datetime.fromisoformat(last).replace(tzinfo=fetched_at.tzinfo or UTC)
+    daily_bucket = len(stamps) == 1 and end.hour == 0 and fetched_at - end >= timedelta(days=1)
+    if not daily_bucket and not (end.hour == 23 and end < fetched_at):
         return None
     share, _ = _official(rows)
-    return day, dict(share)
+    return end.date().isoformat(), dict(share)
 
 
 def anchor_days(rows: list[dict], anchors: dict[str, dict[str, float]]) -> list[str]:

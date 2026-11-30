@@ -79,7 +79,7 @@ async def _load_daily(connection: asyncpg.Connection) -> list[dict]:
 async def _load_anchors(connection: asyncpg.Connection) -> dict[str, dict[str, float]]:
     out: dict[str, dict[str, float]] = {}
     for row in await connection.fetch(
-        "SELECT date::text AS date, permaslug, share FROM day_shares"
+        "SELECT date::text AS date, permaslug, share FROM day_rank_shares"
     ):
         out.setdefault(row["date"], {})[row["permaslug"]] = row["share"]
     return out
@@ -93,9 +93,9 @@ async def _save_anchor(connection: asyncpg.Connection, bundle: dict) -> None:
         return
     day, shares = anchor
     fetched_at = datetime.fromisoformat(bundle["fetched_at"])
-    await connection.execute("DELETE FROM day_shares WHERE date = $1", date.fromisoformat(day))
+    await connection.execute("DELETE FROM day_rank_shares WHERE date = $1", date.fromisoformat(day))
     await connection.executemany(
-        "INSERT INTO day_shares (date, permaslug, share, fetched_at) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO day_rank_shares (date, permaslug, share, fetched_at) VALUES ($1, $2, $3, $4)",
         [(date.fromisoformat(day), slug, v, fetched_at) for slug, v in shares.items()],
     )
 
@@ -267,9 +267,10 @@ async def restore_cache() -> None:
     _set_cache(payload)
 
 
-# 00:20 UTC catches OpenRouter's one-day ranking covering exactly the previous UTC
-# day; 01:20 is a retry in case that ranking had not rolled over yet.
-DEFAULT_TIMES = "00:20,01:20,06:20,12:20,18:20"
+# OpenRouter's one-day ranking ends at its newest complete hour, which lags by one
+# to two hours; the 00:50-02:20 runs catch it ending at 23:00, so covering exactly
+# the previous UTC day.
+DEFAULT_TIMES = "00:50,01:20,01:50,02:20,06:20,12:20,18:20"
 
 
 def _times() -> list[tuple[int, int]]:

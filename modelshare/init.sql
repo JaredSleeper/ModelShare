@@ -38,8 +38,11 @@ CREATE TABLE IF NOT EXISTS runs (
 ALTER TABLE daily ADD COLUMN IF NOT EXISTS byok_prompt BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE daily ADD COLUMN IF NOT EXISTS byok_completion BIGINT NOT NULL DEFAULT 0;
 
+-- day_shares was filled by a rule that misread the hourly window's row dates.
+DROP TABLE IF EXISTS day_shares;
+
 -- OpenRouter's spend share by model for whole UTC days, from one-day rankings.
-CREATE TABLE IF NOT EXISTS day_shares (
+CREATE TABLE IF NOT EXISTS day_rank_shares (
     date DATE NOT NULL,
     permaslug TEXT NOT NULL,
     share DOUBLE PRECISION NOT NULL,
