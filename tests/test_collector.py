@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from collections import defaultdict
 from pathlib import Path
 
 import httpx
@@ -58,9 +59,9 @@ async def test_collection_persists_and_serves_cached_payload(monkeypatch):
     )
     pool = await db.open_pool()
     async with pool.acquire() as connection:
-        await connection.execute("TRUNCATE snapshots, daily, runs RESTART IDENTITY")
+        await connection.execute("TRUNCATE snapshots, daily, runs, day_shares RESTART IDENTITY")
 
-    def stub_build(bundle, stored_daily):
+    def stub_build(bundle, stored_daily, anchors=None):
         daily_rows = [
             {
                 "date": "2026-10-20",
@@ -106,7 +107,7 @@ async def test_collection_persists_and_serves_cached_payload(monkeypatch):
         assert not_modified.headers["etag"] == etag
 
     async with pool.acquire() as connection:
-        await connection.execute("TRUNCATE snapshots, daily, runs RESTART IDENTITY")
+        await connection.execute("TRUNCATE snapshots, daily, runs, day_shares RESTART IDENTITY")
     await db.close_pool()
 
 
@@ -149,3 +150,74 @@ def test_build_reprices_stored_rows_and_keeps_day_shares():
     assert stale[0]["spend_usd"] > 10.0
     _, again = compute.build(bundle, stale)
     assert not [r for r in again if r["date"] == "2000-01-01"]
+
+
+def test_list_cost_leaves_out_byok_tokens():
+    price = {"prompt": "0.000002", "completion": "0.00001", "input_cache_read": "0.0000002"}
+    row = {"prompt": 1000, "cached": 400, "completion": 100}
+    full = compute.list_cost(row, price)
+    assert full == pytest.approx(600 * 2e-6 + 400 * 2e-7 + 100 * 1e-5)
+    half = compute.list_cost(dict(row, byok_prompt=500, byok_completion=50), price)
+    assert half == pytest.approx(full / 2)
+
+
+def _bundle_with_day(fetched_at, dates):
+    rows = [
+        {"date": d, "model_permaslug": s, "variant": "standard", "rankingMetricValue": v}
+        for d, s, v in dates
+    ]
+    return {"fetched_at": fetched_at, "spend": {"day": rows}}
+
+
+def test_day_anchor_needs_one_whole_utc_day():
+    hourly = [("2026-11-29 00:00:00", "a/x", 0.25), ("2026-11-29 05:00:00", "b/y", 0.75)]
+    got = compute.day_anchor(_bundle_with_day("2026-11-30T00:20:00+00:00", hourly))
+    assert got == ("2026-11-29", {"a/x": 0.25, "b/y": 0.75})
+    daily = [("2026-10-19 00:00:00", "a/x", 0.5), ("2026-10-19 00:00:00", "a/x", 0.5)]
+    got = compute.day_anchor(_bundle_with_day("2026-10-20T16:13:00+00:00", daily))
+    assert got == ("2026-10-19", {"a/x": 1.0})
+    rolling = [("2026-11-29 16:00:00", "a/x", 0.5), ("2026-11-30 01:00:00", "b/y", 0.5)]
+    assert compute.day_anchor(_bundle_with_day("2026-11-30T16:50:00+00:00", rolling)) is None
+    late = [("2026-11-29 01:00:00", "a/x", 1.0)]
+    assert compute.day_anchor(_bundle_with_day("2026-11-30T00:20:00+00:00", late)) is None
+    today = [("2026-11-30 00:00:00", "a/x", 1.0)]
+    assert compute.day_anchor(_bundle_with_day("2026-11-30T23:20:00+00:00", today)) is None
+
+
+def test_anchor_days_splits_day_total_by_reported_shares():
+    rows = [
+        {"date": "d", "permaslug": "a/x", "prompt": 3, "completion": 0, "spend_usd": 6.0},
+        {"date": "d", "permaslug": "a/x", "prompt": 1, "completion": 0, "spend_usd": 1.0},
+        {"date": "d", "permaslug": "b/y", "prompt": 1, "completion": 0, "spend_usd": 3.0},
+        {"date": "e", "permaslug": "b/y", "prompt": 1, "completion": 0, "spend_usd": 5.0},
+    ]
+    assert compute.anchor_days(rows, {"d": {"a/x": 0.25, "b/y": 0.75}}) == ["d"]
+    assert [r["spend_usd"] for r in rows] == pytest.approx([1.875, 0.625, 7.5, 5.0])
+
+
+def test_build_anchors_stored_days_and_returns_them_for_saving():
+    bundle = json.loads(FIXTURE.read_text())
+    rows = [r for r in compute.daily_rows(bundle) if r["date"] == "2026-10-05"]
+    slugs = sorted({r["permaslug"] for r in rows})[:2]
+    total = sum(r["spend_usd"] for r in rows)
+    payload, out = compute.build(bundle, [], {"2026-10-05": {slugs[0]: 3, slugs[1]: 1}})
+    assert "2026-10-05" in payload["anchored_days"]
+    assert "2026-10-19" in payload["anchored_days"]
+    day = [r for r in out if r["date"] == "2026-10-05"]
+    assert sum(r["spend_usd"] for r in day) == pytest.approx(total)
+    by = defaultdict(float)
+    for r in day:
+        by[r["permaslug"]] += r["spend_usd"]
+    assert by[slugs[0]] == pytest.approx(0.75 * total)
+    assert by[slugs[1]] == pytest.approx(0.25 * total)
+
+
+def test_next_run_after_uses_utc_schedule(monkeypatch):
+    from datetime import UTC, datetime
+
+    monkeypatch.setenv("COLLECT_TIMES_UTC", "00:20,12:20")
+    t = collector.next_run_after(datetime(2026, 11, 30, 0, 10, tzinfo=UTC))
+    assert t == datetime(2026, 11, 30, 0, 20, tzinfo=UTC)
+    t = collector.next_run_after(datetime(2026, 11, 30, 12, 20, tzinfo=UTC))
+    assert t == datetime(2026, 12, 1, 0, 20, tzinfo=UTC)
+    assert collector._interval_seconds() == 12 * 3600
