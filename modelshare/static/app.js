@@ -277,7 +277,7 @@ function launchText() {
   const sub = `Top ${launchModels().length} models on OpenRouter released since ${short(D.dates[0])}, ranked by share of 30-day spend. ` +
     (cum ? "Each line starts on the model's release day." : "Each line starts the day after release, as a 7-day average.") + " Color shows the lab; a lab's second and third models are dashed and dotted.";
   const note = (key === "spend"
-    ? "Daily spend is an estimate: tokens priced at OpenRouter list prices, scaled so each model's 30-day total matches OpenRouter's reported spend share. "
+    ? "Daily spend is an estimate: tokens priced at OpenRouter list prices, scaled to OpenRouter's reported spend shares for the day where saved, otherwise for 30 days. "
     : "Tokens are input plus output tokens from OpenRouter's daily model activity. ") +
     `Models released before ${short(D.dates[0])}, when this site's daily history starts, are left out.`;
   return { title, sub, note };

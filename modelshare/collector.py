@@ -46,10 +46,12 @@ def _set_cache(payload: dict[str, Any]) -> None:
     _cache = PayloadCache(payload)
 
 
-def _build(bundle: dict, stored_daily: list[dict]) -> tuple[dict, list[dict]]:
+def _build(
+    bundle: dict, stored_daily: list[dict], anchors: dict | None = None
+) -> tuple[dict, list[dict]]:
     from modelshare.compute import build
 
-    return build(bundle, stored_daily)
+    return build(bundle, stored_daily, anchors)
 
 
 async def _fetch_bundle() -> dict:
@@ -66,12 +68,49 @@ async def _load_daily(connection: asyncpg.Connection) -> list[dict]:
     rows = await connection.fetch(
         """
         SELECT date::text AS date, permaslug, variant, author, prompt, completion,
-               cached, reasoning, requests, est_usd, spend_usd
+               cached, reasoning, byok_prompt, byok_completion, requests, est_usd, spend_usd
         FROM daily
         ORDER BY date, author, permaslug, variant
         """
     )
     return [dict(row) for row in rows]
+
+
+async def _load_anchors(connection: asyncpg.Connection) -> dict[str, dict[str, float]]:
+    out: dict[str, dict[str, float]] = {}
+    for row in await connection.fetch(
+        "SELECT date::text AS date, permaslug, share FROM day_shares"
+    ):
+        out.setdefault(row["date"], {})[row["permaslug"]] = row["share"]
+    return out
+
+
+async def _save_anchor(connection: asyncpg.Connection, bundle: dict) -> None:
+    from modelshare.compute import day_anchor
+
+    anchor = day_anchor(bundle)
+    if not anchor:
+        return
+    day, shares = anchor
+    fetched_at = datetime.fromisoformat(bundle["fetched_at"])
+    await connection.execute("DELETE FROM day_shares WHERE date = $1", date.fromisoformat(day))
+    await connection.executemany(
+        "INSERT INTO day_shares (date, permaslug, share, fetched_at) VALUES ($1, $2, $3, $4)",
+        [(date.fromisoformat(day), slug, v, fetched_at) for slug, v in shares.items()],
+    )
+
+
+async def _backfill_anchors(connection: asyncpg.Connection) -> None:
+    rows = await connection.fetch(
+        """
+        SELECT bundle->>'fetched_at' AS fetched_at, bundle->'spend'->'day' AS day
+        FROM snapshots ORDER BY id
+        """
+    )
+    for row in rows:
+        day = json.loads(row["day"]) if isinstance(row["day"], str) else row["day"]
+        if row["fetched_at"] and day:
+            await _save_anchor(connection, {"fetched_at": row["fetched_at"], "spend": {"day": day}})
 
 
 async def _upsert_daily(connection: asyncpg.Connection, rows: list[dict]) -> None:
@@ -87,6 +126,8 @@ async def _upsert_daily(connection: asyncpg.Connection, rows: list[dict]) -> Non
             row["completion"],
             row["cached"],
             row["reasoning"],
+            row.get("byok_prompt") or 0,
+            row.get("byok_completion") or 0,
             row["requests"],
             row["est_usd"],
             row["spend_usd"],
@@ -97,14 +138,16 @@ async def _upsert_daily(connection: asyncpg.Connection, rows: list[dict]) -> Non
         """
         INSERT INTO daily (
             date, permaslug, variant, author, prompt, completion, cached, reasoning,
-            requests, est_usd, spend_usd
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            byok_prompt, byok_completion, requests, est_usd, spend_usd
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         ON CONFLICT (date, permaslug, variant) DO UPDATE SET
             author = EXCLUDED.author,
             prompt = EXCLUDED.prompt,
             completion = EXCLUDED.completion,
             cached = EXCLUDED.cached,
             reasoning = EXCLUDED.reasoning,
+            byok_prompt = EXCLUDED.byok_prompt,
+            byok_completion = EXCLUDED.byok_completion,
             requests = EXCLUDED.requests,
             est_usd = EXCLUDED.est_usd,
             spend_usd = EXCLUDED.spend_usd,
@@ -153,15 +196,17 @@ async def run() -> dict[str, Any]:
                 """
             )
 
+            await _save_anchor(connection, bundle)
+            anchors = await _load_anchors(connection)
             previous_daily = await _load_daily(connection)
             build_started = time.perf_counter()
-            _, daily_rows = _build(bundle, previous_daily)
+            _, daily_rows = _build(bundle, previous_daily, anchors)
             build_ms = (time.perf_counter() - build_started) * 1000
             await _upsert_daily(connection, daily_rows)
 
             all_daily = await _load_daily(connection)
             build_started = time.perf_counter()
-            payload, _ = _build(bundle, all_daily)
+            payload, _ = _build(bundle, all_daily, anchors)
             build_ms += (time.perf_counter() - build_started) * 1000
             _set_cache(payload)
             n_rows = len(daily_rows)
@@ -215,17 +260,47 @@ async def restore_cache() -> None:
         bundle = row["bundle"]
         if isinstance(bundle, str):
             bundle = json.loads(bundle)
+        await _backfill_anchors(connection)
+        anchors = await _load_anchors(connection)
         daily_rows = await _load_daily(connection)
-    payload, _ = _build(bundle, daily_rows)
+    payload, _ = _build(bundle, daily_rows, anchors)
     _set_cache(payload)
 
 
+# 00:20 UTC catches OpenRouter's one-day ranking covering exactly the previous UTC
+# day; 01:20 is a retry in case that ranking had not rolled over yet.
+DEFAULT_TIMES = "00:20,01:20,06:20,12:20,18:20"
+
+
+def _times() -> list[tuple[int, int]]:
+    out = []
+    for t in os.environ.get("COLLECT_TIMES_UTC", DEFAULT_TIMES).split(","):
+        try:
+            h, m = (int(x) for x in t.strip().split(":"))
+        except ValueError:
+            continue
+        if 0 <= h < 24 and 0 <= m < 60:
+            out.append((h, m))
+    return sorted(out) or [(0, 20), (6, 20), (12, 20), (18, 20)]
+
+
+def next_run_after(now: datetime) -> datetime:
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    for offset in (0, 1):
+        for h, m in _times():
+            t = day + timedelta(days=offset, hours=h, minutes=m)
+            if t > now:
+                return t
+    raise AssertionError("unreachable")
+
+
 def _interval_seconds() -> float:
-    try:
-        hours = float(os.environ.get("COLLECT_EVERY_HOURS", "6"))
-    except ValueError:
-        hours = 6.0
-    return max(60.0, hours * 3600)
+    times = _times()
+    gaps = [
+        (b[0] * 60 + b[1] - a[0] * 60 - a[1]) % 1440 or 1440
+        for a, b in zip(times, times[1:] + times[:1], strict=True)
+    ]
+    return max(gaps) * 60.0
 
 
 async def _snapshot_is_stale() -> bool:
@@ -242,12 +317,15 @@ async def _snapshot_is_stale() -> bool:
 
 async def loop() -> None:
     global _next_run_at
-    interval = _interval_seconds()
+    try:
+        if await _snapshot_is_stale():
+            await run()
+    except Exception:
+        log.exception("Collector startup run failed")
     while True:
+        _next_run_at = next_run_after(datetime.now(UTC))
+        await asyncio.sleep(max(1.0, (_next_run_at - datetime.now(UTC)).total_seconds()))
         try:
-            if await _snapshot_is_stale():
-                await run()
+            await run()
         except Exception:
             log.exception("Collector loop iteration failed")
-        _next_run_at = datetime.now(UTC) + timedelta(seconds=interval)
-        await asyncio.sleep(interval)

@@ -1,9 +1,11 @@
 """Turn a fetched bundle plus stored daily rows into the dashboard payload.
 
 Spend method: each model's daily list-price cost (uncached input, cached input
-and output tokens at OpenRouter's catalog prices) is scaled so the model's
-30-day total matches OpenRouter's own reported 30-day spend share. Shares are
-OpenRouter's; absolute dollars are list-price estimates.
+and output tokens at OpenRouter's catalog prices, leaving out bring-your-own-key
+tokens, which OpenRouter's spend rankings don't count) is scaled so the model's
+30-day total matches OpenRouter's reported 30-day spend share. Days with a saved
+OpenRouter one-day ranking are then split between models by those shares.
+Shares are OpenRouter's; absolute dollars are list-price estimates.
 """
 
 from collections import defaultdict
@@ -76,11 +78,59 @@ def _prices(bundle: dict) -> dict[str, dict]:
 
 
 def list_cost(row: dict, price: dict) -> float:
+    """List-price cost of the tokens OpenRouter bills; bring-your-own-key tokens are
+    left out, with cached input assumed to split in proportion."""
     pp, cp = _f(price.get("prompt")), _f(price.get("completion"))
     cr = _f(price.get("input_cache_read")) if price.get("input_cache_read") else pp
     prompt = int(row.get("prompt") or 0)
     cached = min(int(row.get("cached") or 0), prompt)
-    return (prompt - cached) * pp + cached * cr + int(row.get("completion") or 0) * cp
+    completion = int(row.get("completion") or 0)
+    byok_p = min(int(row.get("byok_prompt") or 0), prompt)
+    byok_c = min(int(row.get("byok_completion") or 0), completion)
+    paid = (prompt - byok_p) / prompt if prompt else 0.0
+    return ((prompt - cached) * pp + cached * cr) * paid + (completion - byok_c) * cp
+
+
+def day_anchor(bundle: dict) -> tuple[str, dict[str, float]] | None:
+    """OpenRouter's spend share by model for one whole UTC day, if the bundle's
+    one-day ranking covers exactly one: either a single daily bucket, or hourly
+    buckets from midnight (a fetch during the first hour of the next day)."""
+    rows = [r for r in bundle["spend"].get("day") or [] if r.get("date")]
+    if not rows:
+        return None
+    days = {_d(r["date"]) for r in rows}
+    first = min(r["date"] for r in rows)
+    if len(days) != 1 or first[11:13] not in ("", "00"):
+        return None
+    day = days.pop()
+    if day >= _d(bundle.get("fetched_at")):
+        return None
+    share, _ = _official(rows)
+    return day, dict(share)
+
+
+def anchor_days(rows: list[dict], anchors: dict[str, dict[str, float]]) -> list[str]:
+    """Split each anchored day's estimated total between models by OpenRouter's
+    reported shares for that day. Returns the days changed."""
+    by_day: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        by_day[r["date"]].append(r)
+    done = []
+    for day, share in anchors.items():
+        day_rows = by_day.get(day)
+        covered = sum(v for v in share.values() if v > 0)
+        if not day_rows or covered <= 0:
+            continue
+        total = sum(r["spend_usd"] or 0.0 for r in day_rows)
+        tok: dict[str, int] = defaultdict(int)
+        for r in day_rows:
+            tok[r["permaslug"]] += int(r["prompt"]) + int(r["completion"]) or 1
+        for r in day_rows:
+            s = r["permaslug"]
+            t = int(r["prompt"]) + int(r["completion"]) or 1
+            r["spend_usd"] = total * share.get(s, 0.0) / covered * t / tok[s]
+        done.append(day)
+    return sorted(done)
 
 
 def _official(rows: list[dict]) -> tuple[dict[str, float], dict[str, int]]:
@@ -128,6 +178,8 @@ def daily_rows(bundle: dict) -> list[dict]:
                 "completion": int(a.get("total_completion_tokens") or 0),
                 "cached": int(a.get("total_native_tokens_cached") or 0),
                 "reasoning": int(a.get("total_native_tokens_reasoning") or 0),
+                "byok_prompt": int(a.get("total_byok_prompt_tokens") or 0),
+                "byok_completion": int(a.get("total_byok_completion_tokens") or 0),
                 "requests": int(a.get("count") or 0),
             }
             r["est_usd"] = list_cost(r, price)
@@ -160,7 +212,9 @@ def _iso(d) -> str:
     return d.isoformat() if isinstance(d, (date, datetime)) else _d(str(d))
 
 
-def build(bundle: dict, stored_daily: list[dict]) -> tuple[dict, list[dict]]:
+def build(
+    bundle: dict, stored_daily: list[dict], anchors: dict[str, dict[str, float]] | None = None
+) -> tuple[dict, list[dict]]:
     fresh = daily_rows(bundle)
     merged: dict[tuple, dict] = {}
     for row in stored_daily or []:
@@ -189,8 +243,21 @@ def build(bundle: dict, stored_daily: list[dict]) -> tuple[dict, list[dict]]:
     for r in fresh:
         merged[(r["date"], r["permaslug"], r["variant"])] = r
     fresh_keys = {(r["date"], r["permaslug"], r["variant"]) for r in fresh}
-    stale = [r for r in changed if (r["date"], r["permaslug"], r["variant"]) not in fresh_keys]
-    return payload(bundle, list(merged.values())), fresh + stale
+    rows = list(merged.values())
+    anchors = dict(anchors or {})
+    if a := day_anchor(bundle):
+        anchors[a[0]] = a[1]
+    before = {k: r["spend_usd"] for k, r in merged.items()}
+    anchored = anchor_days(rows, anchors)
+    out = {(r["date"], r["permaslug"], r["variant"]): r for r in fresh}
+    for r in changed:
+        out.setdefault((r["date"], r["permaslug"], r["variant"]), r)
+    for k, r in merged.items():
+        if k not in fresh_keys and abs(r["spend_usd"] - before[k]) > 1e-9 * max(before[k], 1.0):
+            out.setdefault(k, r)
+    data = payload(bundle, rows)
+    data["anchored_days"] = anchored
+    return data, list(out.values())
 
 
 def _catalog(bundle: dict) -> dict[str, dict]:
