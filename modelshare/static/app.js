@@ -444,6 +444,21 @@ function ocChart() {
   S.mode = keep;
 }
 
+function mtdTable() {
+  const last = D.dates[D.dates.length - 1];
+  const from = D.dates.findIndex((d) => d.slice(0, 7) === last.slice(0, 7));
+  const days = D.dates.length - from;
+  const rows = D.labs.map((l) => ({ ...l, mtd: sum(l.spend.slice(from)) })).filter((l) => l.mtd > 0)
+    .sort((a, b) => (a.id === "other") - (b.id === "other") || b.mtd - a.mtd);
+  const tot = sum(rows.map((l) => l.mtd));
+  const month = day(last).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
+  $("mtd-title").textContent = `${month} spend to date`;
+  $("mtd-sub").textContent = `${short(D.dates[from])}–${short(last)} (${days} complete UTC days). Estimates at list prices, including bring-your-own-key spend.`;
+  const tr = (l, name) => `<tr><td class="l">${name}</td><td>${usd(l.mtd)}</td><td>${pct(l.mtd / tot)}</td><td>${usd(l.mtd / days)}</td></tr>`;
+  $("mtd").innerHTML = `<thead><tr><th class="l">Company</th><th>Est. spend</th><th>Share</th><th>Per day</th></tr></thead>` +
+    `<tbody>${rows.map((l) => tr(l, `<span class="dot" style="background:${l.color}"></span>${esc(l.name)}`)).join("")}</tbody>` +
+    `<tfoot>${tr({ mtd: tot }, "<b>Total</b>")}</tfoot>`;
+}
 function summary() {
   const ls = D.labs.filter((l) => l.id !== "other").slice(0, 4);
   const lead = ls[0];
@@ -454,7 +469,7 @@ function summary() {
   $("updated").textContent = "Updated " + new Date(D.fetched_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
-function renderAll() { mainChart(); labsTable(); mixChart(); launchChart(); taskChart(); modelsTable(); appsTable(); ocChart(); }
+function renderAll() { mainChart(); labsTable(); mixChart(); launchChart(); taskChart(); modelsTable(); appsTable(); ocChart(); mtdTable(); }
 
 function wire() {
   document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {

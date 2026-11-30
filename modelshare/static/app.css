@@ -31,6 +31,7 @@ table.grid{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums
 .grid th.sorted{color:var(--ink)}
 .grid td{padding:5px 8px;border-bottom:1px solid var(--soft);text-align:right;white-space:nowrap}
 .grid tbody tr:hover{background:#fafaf7}
+.grid tfoot td{border-bottom:0;font-weight:560}
 .grid tr.sel{background:#f3f1ea}
 .grid tr.click{cursor:pointer}
 .dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;vertical-align:0}
