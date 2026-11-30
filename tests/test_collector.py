@@ -59,7 +59,9 @@ async def test_collection_persists_and_serves_cached_payload(monkeypatch):
     )
     pool = await db.open_pool()
     async with pool.acquire() as connection:
-        await connection.execute("TRUNCATE snapshots, daily, runs, day_shares RESTART IDENTITY")
+        await connection.execute(
+            "TRUNCATE snapshots, daily, runs, day_rank_shares RESTART IDENTITY"
+        )
 
     def stub_build(bundle, stored_daily, anchors=None):
         daily_rows = [
@@ -107,7 +109,9 @@ async def test_collection_persists_and_serves_cached_payload(monkeypatch):
         assert not_modified.headers["etag"] == etag
 
     async with pool.acquire() as connection:
-        await connection.execute("TRUNCATE snapshots, daily, runs, day_shares RESTART IDENTITY")
+        await connection.execute(
+            "TRUNCATE snapshots, daily, runs, day_rank_shares RESTART IDENTITY"
+        )
     await db.close_pool()
 
 
@@ -170,18 +174,20 @@ def _bundle_with_day(fetched_at, dates):
 
 
 def test_day_anchor_needs_one_whole_utc_day():
-    hourly = [("2026-11-29 00:00:00", "a/x", 0.25), ("2026-11-29 05:00:00", "b/y", 0.75)]
-    got = compute.day_anchor(_bundle_with_day("2026-11-30T00:20:00+00:00", hourly))
+    hourly = [("2026-11-29 23:00:00", "a/x", 0.25), ("2026-11-29 05:00:00", "b/y", 0.75)]
+    got = compute.day_anchor(_bundle_with_day("2026-11-30T01:20:00+00:00", hourly))
     assert got == ("2026-11-29", {"a/x": 0.25, "b/y": 0.75})
     daily = [("2026-10-19 00:00:00", "a/x", 0.5), ("2026-10-19 00:00:00", "a/x", 0.5)]
     got = compute.day_anchor(_bundle_with_day("2026-10-20T16:13:00+00:00", daily))
     assert got == ("2026-10-19", {"a/x": 1.0})
-    rolling = [("2026-11-29 16:00:00", "a/x", 0.5), ("2026-11-30 01:00:00", "b/y", 0.5)]
+    rolling = [("2026-11-29 16:00:00", "a/x", 0.5), ("2026-11-30 15:00:00", "b/y", 0.5)]
     assert compute.day_anchor(_bundle_with_day("2026-11-30T16:50:00+00:00", rolling)) is None
-    late = [("2026-11-29 01:00:00", "a/x", 1.0)]
-    assert compute.day_anchor(_bundle_with_day("2026-11-30T00:20:00+00:00", late)) is None
-    today = [("2026-11-30 00:00:00", "a/x", 1.0)]
-    assert compute.day_anchor(_bundle_with_day("2026-11-30T23:20:00+00:00", today)) is None
+    lagging = [("2026-11-29 22:00:00", "a/x", 1.0)]
+    assert compute.day_anchor(_bundle_with_day("2026-11-30T00:20:00+00:00", lagging)) is None
+    past_midnight = [("2026-11-29 21:00:00", "a/x", 0.5), ("2026-11-30 00:00:00", "b/y", 0.5)]
+    assert compute.day_anchor(_bundle_with_day("2026-11-30T02:13:00+00:00", past_midnight)) is None
+    one_hour = [("2026-11-30 00:00:00", "a/x", 1.0)]
+    assert compute.day_anchor(_bundle_with_day("2026-11-30T02:13:00+00:00", one_hour)) is None
 
 
 def test_anchor_days_splits_day_total_by_reported_shares():
@@ -215,9 +221,9 @@ def test_build_anchors_stored_days_and_returns_them_for_saving():
 def test_next_run_after_uses_utc_schedule(monkeypatch):
     from datetime import UTC, datetime
 
-    monkeypatch.setenv("COLLECT_TIMES_UTC", "00:20,12:20")
+    monkeypatch.setenv("COLLECT_TIMES_UTC", "00:50,12:50")
     t = collector.next_run_after(datetime(2026, 11, 30, 0, 10, tzinfo=UTC))
-    assert t == datetime(2026, 11, 30, 0, 20, tzinfo=UTC)
-    t = collector.next_run_after(datetime(2026, 11, 30, 12, 20, tzinfo=UTC))
-    assert t == datetime(2026, 12, 1, 0, 20, tzinfo=UTC)
+    assert t == datetime(2026, 11, 30, 0, 50, tzinfo=UTC)
+    t = collector.next_run_after(datetime(2026, 11, 30, 12, 50, tzinfo=UTC))
+    assert t == datetime(2026, 12, 1, 0, 50, tzinfo=UTC)
     assert collector._interval_seconds() == 12 * 3600
