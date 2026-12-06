@@ -460,7 +460,7 @@ function mtdTable() {
     `<tfoot>${tr({ mtd: tot }, "<b>Total</b>")}</tfoot>`;
 }
 const MM = { log: false };
-const MM_BASIS = { reported: "Reported by OpenRouter", estimated: "Estimated from tokens", site: "This site's estimate" };
+const MM_BASIS = { reported: "Reported by OpenRouter", interpolated: "Missing week averaged from neighbours", estimated: "Estimated from tokens", site: "This site's estimate" };
 const basisText = (b) => (b ? b.split("+").map((k) => MM_BASIS[k] || k).join(" + ") : "No per-model data");
 
 function runsOf(xs, test) {

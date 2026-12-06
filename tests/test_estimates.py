@@ -195,5 +195,5 @@ def test_model_monthly_fills_one_missing_reported_week():
         for w in ("2024-12-30", "2025-01-06", "2025-01-20", "2025-01-27")
     ]
     out = compute.model_monthly(archived, [], [], {})
-    assert out["basis"] == ["reported"]
+    assert out["basis"] == ["reported+interpolated"]
     assert out["models"][0]["spend"] == [310_000]
