@@ -268,6 +268,40 @@ def build(
     return out
 
 
+def model_rows(lab_rows: list[dict], weekly_models: dict) -> list[dict]:
+    """Rows {week, permaslug, tokens, spend_usd} for estimated weeks: each model's tokens
+    from OpenRouter's weekly model chart times its lab's estimated $/token that week.
+    Free variants are left out, as are models outside the chart's top list."""
+    rate = {(r["week"], r["lab"]): r["spend_usd"] / r["tokens"] for r in lab_rows if r["tokens"]}
+    labs = weekly_models.get("labs") or {}
+    tokens: dict[tuple[str, str], int] = defaultdict(int)
+    for i, wk in enumerate(weekly_models.get("weeks") or []):
+        for key, series in (weekly_models.get("series") or {}).items():
+            if key == "Others" or key.endswith(":free") or not series[i]:
+                continue
+            tokens[(wk[:10], key.split(":")[0])] += int(series[i])
+    out = []
+    for (wk, slug), t in sorted(tokens.items()):
+        lab = labs.get(slug) or compute.lab_of(compute.author_of(slug))
+        r = rate.get((wk, lab), rate.get((wk, "other")))
+        if r is not None:
+            out.append({"week": wk, "permaslug": slug, "tokens": t, "spend_usd": round(t * r, 2)})
+    return out
+
+
+def main_models(live_payload: str) -> None:
+    """Write per-model estimates for the estimated weeks the live model chart covers."""
+    live = json.loads(Path(live_payload).read_text())
+    wm = live["weekly_models"]
+    # The newest chart week is still in progress.
+    wm = {**wm, "weeks": wm["weeks"][:-1]}
+    rows = model_rows(archive.load(archive.ESTIMATE_FILE), wm)
+    body = json.dumps(rows, separators=(",", ":")).encode()
+    archive.MODEL_ESTIMATE_FILE.write_bytes(gzip.compress(body, mtime=0))
+    weeks = sorted({r["week"] for r in rows})
+    print(f"{len(rows)} model rows, {len(weeks)} weeks", weeks[:1], weeks[-1:])
+
+
 def main(pages_dir: str, prices_dir: str, live_payload: str) -> None:
     charts: dict[str, dict[str, int]] = {}
     boards: dict[str, list[dict]] = {}
@@ -308,4 +342,7 @@ def main(pages_dir: str, prices_dir: str, live_payload: str) -> None:
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    if sys.argv[1] == "models":
+        main_models(sys.argv[2])
+    else:
+        main(*sys.argv[1:4])

@@ -459,6 +459,70 @@ function mtdTable() {
     `<tbody>${rows.map((l) => tr(l, `<span class="dot" style="background:${l.color}"></span>${esc(l.name)}`)).join("")}</tbody>` +
     `<tfoot>${tr({ mtd: tot }, "<b>Total</b>")}</tfoot>`;
 }
+const MM = { log: false };
+const MM_BASIS = { reported: "Reported by OpenRouter", estimated: "Estimated from tokens", site: "This site's estimate" };
+const basisText = (b) => (b ? b.split("+").map((k) => MM_BASIS[k] || k).join(" + ") : "No per-model data");
+
+function runsOf(xs, test) {
+  const runs = [];
+  xs.forEach((x, i) => {
+    if (!test(x)) return;
+    const last = runs[runs.length - 1];
+    if (last && last[1] === i - 1) last[1] = i; else runs.push([i, i]);
+  });
+  return runs;
+}
+
+function mmChart() {
+  const M = D.model_monthly;
+  if (!M || !M.months.length) { $("mm-note").textContent = "No monthly data yet."; return; }
+  const xs = M.months.map((m) => m + "-01"), n = xs.length;
+  const recent = (m) => sum(m.spend.slice(-12).map((v) => v || 0));
+  const on = new Set([...M.models].sort((a, b) => recent(b) - recent(a)).slice(0, mob() ? 6 : 10).map((m) => m.name));
+  const rank = {};
+  const series = M.models.map((m) => {
+    const k = (rank[m.lab] = (rank[m.lab] ?? -1) + 1);
+    const color = labShade(labMeta(m.lab).color, k % 5);
+    return {
+      name: m.name, type: "line", symbol: "circle", symbolSize: 4, smooth: 0.15, connectNulls: false,
+      data: m.spend.map((v) => (v == null || (MM.log && v <= 0) ? null : v)),
+      lineStyle: { width: 2, color, type: DASH[k % DASH.length] }, itemStyle: { color }, emphasis: { focus: "series" },
+    };
+  });
+  const band = (i0, i1) => [{ xAxis: xs[Math.max(0, i0 - 1)] }, { xAxis: xs[Math.min(n - 1, i1 + 1)] }];
+  const gaps = runsOf(M.basis, (b) => !b), est = runsOf(M.basis, (b) => b === "estimated");
+  series.push({
+    name: "", type: "line", data: [], silent: true,
+    markArea: { silent: true, label: { color: "#999", fontSize: 11, position: "insideTop" }, data: [
+      ...gaps.map(([a, b]) => { const [p, q] = band(a, b); return [{ ...p, name: mob() ? "" : "No data", itemStyle: { color: "rgba(0,0,0,0.05)" } }, q]; }),
+      ...est.map(([a, b]) => [{ xAxis: xs[a], name: b - a >= 3 ? "Estimated" : "", itemStyle: { color: "rgba(0,0,0,0.02)" } }, { xAxis: xs[b] }]),
+    ] },
+  });
+  const lg = legend();
+  const c = mk("mm-chart");
+  c.setOption({
+    ...base(),
+    legend: { ...lg, data: M.models.map((m) => m.name), selected: Object.fromEntries(M.models.map((m) => [m.name, on.has(m.name)])) },
+    grid: { ...base().grid, top: 24, bottom: mob() ? 74 : 28 },
+    tooltip: { ...base().tooltip, formatter: (p) => {
+      const i = p[0].dataIndex, rows = p.filter((x) => x.seriesName && x.value != null).sort((a, b) => b.value - a.value);
+      return `<div style="font-weight:600">${esc(monthYear(xs[i]))}</div><div style="color:#888;margin-bottom:3px">${esc(basisText(M.basis[i]))}</div>` +
+        (rows.length ? rows.slice(0, 14).map((x) => `<div style="display:flex;gap:14px;justify-content:space-between"><span>${x.marker}${esc(x.seriesName)}</span><b>${usd(x.value)}</b></div>`).join("") : `<span style="color:#888">No spend for the models shown</span>`);
+    } },
+    xAxis: { type: "category", boundaryGap: false, data: xs, axisLabel: { formatter: monthYear, color: "#888", hideOverlap: true }, axisLine: { lineStyle: { color: "#ddd" } }, axisTick: { show: false } },
+    yAxis: { type: MM.log ? "log" : "value", splitLine: { lineStyle: { color: "#f0efea" } }, axisLabel: { color: "#888", formatter: usd } },
+    series,
+  }, true);
+  const span = (k) => { const r = runsOf(M.basis, (b) => (b || "").split("+").includes(k)); return r.length ? [xs[r[0][0]], xs[r[r.length - 1][1]]] : null; };
+  const rep = span("reported"), es = span("estimated"), si = span("site");
+  const rng = ([a, b]) => (a === b ? monthYear(a) : `${monthYear(a)}–${monthYear(b)}`);
+  $("mm-note").textContent = "Estimated spend per model in each complete calendar month, without bring-your-own-key spend. " +
+    (rep ? `${rng(rep)}: spend OpenRouter reported. ` : "") +
+    (es ? `${rng(es)}: each model's weekly tokens times its lab's estimated $/token, so a lab's models all get the same rate, and only models in OpenRouter's weekly top list appear. ` : "") +
+    (si ? `${si[0] === si[1] ? monthYear(si[0]) : "From " + monthYear(si[0])}: this site's list-price estimates scaled to OpenRouter's reported spend shares. ` : "") +
+    (gaps.length ? "Shaded months have no per-model data. " : "") +
+    `Shows models that were in some month's top 5; the ${on.size} largest of the last 12 months are on. Tap the legend to add others.`;
+}
 function summary() {
   const ls = D.labs.filter((l) => l.id !== "other").slice(0, 4);
   const lead = ls[0];
@@ -469,13 +533,14 @@ function summary() {
   $("updated").textContent = "Updated " + new Date(D.fetched_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
-function renderAll() { mainChart(); labsTable(); mixChart(); launchChart(); taskChart(); modelsTable(); appsTable(); ocChart(); mtdTable(); }
+function renderAll() { mainChart(); labsTable(); mixChart(); launchChart(); taskChart(); modelsTable(); appsTable(); ocChart(); mtdTable(); mmChart(); }
 
 function wire() {
   document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || b.disabled) return;
     seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
     if (seg.dataset.ctl === "launchview") { LV.view = b.dataset.v; launchChart(); return; }
+    if (seg.dataset.ctl === "mmscale") { MM.log = b.dataset.v === "log"; mmChart(); return; }
     S[seg.dataset.ctl] = b.dataset.v;
     if (seg.dataset.ctl === "range") mixChart();
     if (seg.dataset.ctl === "metric") { mixChart(); launchChart(); taskChart(); }

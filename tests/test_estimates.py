@@ -141,3 +141,49 @@ def test_price_book_ignores_batch_variant_for_paid_slug():
     book = estimates.PriceBook({"20251101000000": [batch, paid]})
     assert book.get("x/m-2025", date(2025, 11, 1)) == {"prompt": "0.000002"}
     assert book.get("x/m:batch", date(2025, 11, 1)) == {"prompt": "0.000001"}
+
+
+def test_model_rows_price_model_tokens_at_lab_rate():
+    labs = [
+        {"week": "2026-01-05", "lab": "anthropic", "tokens": 100, "spend_usd": 200.0},
+        {"week": "2026-01-05", "lab": "other", "tokens": 10, "spend_usd": 1.0},
+    ]
+    wm = {
+        "weeks": ["2026-01-05", "2026-01-12"],
+        "series": {
+            "anthropic/a": [10, 5],
+            "anthropic/a:batch": [5, 0],
+            "x-ai/f:free": [7, 0],
+            "minimax/m": [20, 0],
+            "Others": [99, 99],
+        },
+        "labs": {"anthropic/a": "anthropic", "minimax/m": "minimax"},
+    }
+    assert estimates.model_rows(labs, wm) == [
+        {"week": "2026-01-05", "permaslug": "anthropic/a", "tokens": 15, "spend_usd": 30.0},
+        {"week": "2026-01-05", "permaslug": "minimax/m", "tokens": 20, "spend_usd": 2.0},
+    ]
+
+
+def test_model_monthly_joins_bases_and_nulls_uncovered_months():
+    archived = [
+        {"week": w, "permaslug": "openai/o", "spend_usd": 70_000.0}
+        for w in ("2024-12-30", "2025-01-06", "2025-01-13", "2025-01-20", "2025-01-27")
+    ]
+    est = [{"week": "2025-02-24", "permaslug": "anthropic/a", "spend_usd": 7.0}] + [
+        {"week": w, "permaslug": "anthropic/a", "spend_usd": 70.0}
+        for w in ("2025-03-03", "2025-03-10", "2025-03-17", "2025-03-24")
+    ]
+    live = [
+        {"date": f"2025-03-{d:02}", "permaslug": "google/g", "spend_usd": 1.0}
+        for d in range(31, 32)
+    ] + [
+        {"date": f"2025-04-{d:02}", "permaslug": "google/g", "spend_usd": 2.0} for d in range(1, 31)
+    ]
+    out = compute.model_monthly(archived, est, live, {}, top=1)
+    assert out["months"] == ["2025-01", "2025-02", "2025-03", "2025-04"]
+    assert out["basis"] == ["reported", None, "estimated+site", "site"]
+    by = {m["id"]: m["spend"] for m in out["models"]}
+    assert by["openai/o"][:2] == [310_000, None]
+    assert by["anthropic/a"] == [None, None, 282, None]
+    assert by["google/g"] == [None, None, 1, 60]
