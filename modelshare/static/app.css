@@ -66,3 +66,4 @@ button.link{border:0;background:none;padding:0;font:inherit;color:var(--ink);tex
 .foot-bar{margin:6px 0 0;align-items:flex-start}
 .foot-bar .note{margin:0;flex:1 1 420px}
 @media (max-width:520px){.chart.launch{height:440px}.foot-bar .note{flex-basis:100%}}
+@media (max-width:600px){#mm-chart{height:480px}}

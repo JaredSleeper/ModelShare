@@ -642,6 +642,9 @@ def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dic
     return out[::-1]
 
 
+MODEL_BASIS = ("reported", "interpolated", "estimated", "site")
+
+
 @cache
 def _model_estimate_rows() -> tuple[dict, ...]:
     path = archive.MODEL_ESTIMATE_FILE
@@ -664,8 +667,23 @@ def model_monthly(
             daily[d][slug] += usd / 7
             basis[d] = kind
 
+    reported: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for r in archived:
-        spread(r["week"], r["permaslug"], float(r["spend_usd"] or 0), "reported")
+        reported[r["week"]][r["permaslug"]] += float(r["spend_usd"] or 0)
+    # A single week missing between two archived weeks gets their average.
+    filled: dict[str, dict[str, float]] = {}
+    for wk in list(reported):
+        nxt = (date.fromisoformat(wk) + timedelta(days=7)).isoformat()
+        after = (date.fromisoformat(wk) + timedelta(days=14)).isoformat()
+        if nxt not in reported and after in reported:
+            filled[nxt] = {
+                slug: (reported[wk].get(slug, 0) + reported[after].get(slug, 0)) / 2
+                for slug in reported[wk].keys() | reported[after].keys()
+            }
+    for kind, weeks in (("reported", reported), ("interpolated", filled)):
+        for wk, by in weeks.items():
+            for slug, usd in by.items():
+                spread(wk, slug, usd, kind)
     for r in estimated:
         spread(r["week"], r["permaslug"], float(r["spend_usd"] or 0), "estimated")
     live_days = sorted({r["date"] for r in live})
@@ -697,7 +715,7 @@ def model_monthly(
             i = len(months)
             months.append(month.isoformat()[:7])
             got = {basis[s] for s in span} if tot else set()
-            kinds.append("+".join(b for b in SPEND_BASIS if b in got) or None)
+            kinds.append("+".join(b for b in MODEL_BASIS if b in got) or None)
             for slug, v in tot.items():
                 spend[slug][i] = v
         month = nxt

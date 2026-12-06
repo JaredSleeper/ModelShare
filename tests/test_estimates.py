@@ -187,3 +187,13 @@ def test_model_monthly_joins_bases_and_nulls_uncovered_months():
     assert by["openai/o"][:2] == [310_000, None]
     assert by["anthropic/a"] == [None, None, 282, None]
     assert by["google/g"] == [None, None, 1, 60]
+
+
+def test_model_monthly_fills_one_missing_reported_week():
+    archived = [
+        {"week": w, "permaslug": "openai/o", "spend_usd": 70_000.0}
+        for w in ("2024-12-30", "2025-01-06", "2025-01-20", "2025-01-27")
+    ]
+    out = compute.model_monthly(archived, [], [], {})
+    assert out["basis"] == ["reported+interpolated"]
+    assert out["models"][0]["spend"] == [310_000]

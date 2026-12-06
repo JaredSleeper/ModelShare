@@ -460,7 +460,7 @@ function mtdTable() {
     `<tfoot>${tr({ mtd: tot }, "<b>Total</b>")}</tfoot>`;
 }
 const MM = { log: false };
-const MM_BASIS = { reported: "Reported by OpenRouter", estimated: "Estimated from tokens", site: "This site's estimate" };
+const MM_BASIS = { reported: "Reported by OpenRouter", interpolated: "Missing week averaged from neighbours", estimated: "Estimated from tokens", site: "This site's estimate" };
 const basisText = (b) => (b ? b.split("+").map((k) => MM_BASIS[k] || k).join(" + ") : "No per-model data");
 
 function runsOf(xs, test) {
@@ -478,7 +478,8 @@ function mmChart() {
   if (!M || !M.months.length) { $("mm-note").textContent = "No monthly data yet."; return; }
   const xs = M.months.map((m) => m + "-01"), n = xs.length;
   const recent = (m) => sum(m.spend.slice(-12).map((v) => v || 0));
-  const on = new Set([...M.models].sort((a, b) => recent(b) - recent(a)).slice(0, mob() ? 6 : 10).map((m) => m.name));
+  const byRecent = [...M.models].sort((a, b) => recent(b) - recent(a));
+  const on = new Set(byRecent.slice(0, mob() ? 6 : 10).map((m) => m.name));
   const rank = {};
   const series = M.models.map((m) => {
     const k = (rank[m.lab] = (rank[m.lab] ?? -1) + 1);
@@ -502,8 +503,10 @@ function mmChart() {
   const c = mk("mm-chart");
   c.setOption({
     ...base(),
-    legend: { ...lg, data: M.models.map((m) => m.name), selected: Object.fromEntries(M.models.map((m) => [m.name, on.has(m.name)])) },
-    grid: { ...base().grid, top: 24, bottom: mob() ? 74 : 28 },
+    // Phones get a wrapping legend of the 12 largest recent models instead of a paged strip that clips names.
+    legend: { ...lg, ...(mob() ? { type: "plain", textStyle: { ...lg.textStyle, width: 92, overflow: "truncate", ellipsis: "…" } } : {}),
+      data: mob() ? byRecent.slice(0, 12).map((m) => m.name) : M.models.map((m) => m.name), selected: Object.fromEntries(M.models.map((m) => [m.name, on.has(m.name)])) },
+    grid: { ...base().grid, top: 24, right: mob() ? 24 : 200, bottom: mob() ? 120 : 28 },
     tooltip: { ...base().tooltip, formatter: (p) => {
       const i = p[0].dataIndex, rows = p.filter((x) => x.seriesName && x.value != null).sort((a, b) => b.value - a.value);
       return `<div style="font-weight:600">${esc(monthYear(xs[i]))}</div><div style="color:#888;margin-bottom:3px">${esc(basisText(M.basis[i]))}</div>` +
@@ -521,7 +524,7 @@ function mmChart() {
     (es ? `${rng(es)}: each model's weekly tokens times its lab's estimated $/token, so a lab's models all get the same rate, and only models in OpenRouter's weekly top list appear. ` : "") +
     (si ? `${si[0] === si[1] ? monthYear(si[0]) : "From " + monthYear(si[0])}: this site's list-price estimates scaled to OpenRouter's reported spend shares. ` : "") +
     (gaps.length ? "Shaded months have no per-model data. " : "") +
-    `Shows models that were in some month's top 5; the ${on.size} largest of the last 12 months are on. Tap the legend to add others.`;
+    `Shows models that were in some month's top 5; the ${on.size} largest of the last 12 months are on. ${mob() ? "Tap the legend to add others from the top 12; a wider screen lists all models." : "Click the legend to add others."}`;
 }
 function summary() {
   const ls = D.labs.filter((l) => l.id !== "other").slice(0, 4);
