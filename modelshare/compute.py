@@ -409,6 +409,7 @@ def payload(bundle: dict, rows: list[dict]) -> dict:
         "tasks": _tasks(feeds.get("task-spend")),
         "apps": _apps(feeds.get("apps")),
         "history": history(_archive_rows(), rows, cat),
+        "model_monthly": model_monthly(_archive_rows(), _model_estimate_rows(), rows, cat),
         "lab_meta": {k: {"name": v[0], "color": v[1]} for k, v in LABS.items()}
         | {"other": {"name": OTHER[1], "color": OTHER[2]}},
     }
@@ -639,3 +640,82 @@ def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dic
             }
         )
     return out[::-1]
+
+
+@cache
+def _model_estimate_rows() -> tuple[dict, ...]:
+    path = archive.MODEL_ESTIMATE_FILE
+    return tuple(archive.load(path)) if path.exists() else ()
+
+
+def model_monthly(
+    archived, estimated, live: list[dict], cat: dict, top: int = 5, min_month_usd: float = 10_000
+) -> dict:
+    """Spend by model for each complete calendar month: reported weekly spend, then
+    estimated weeks (model tokens × lab $/token), then the site's own daily rows.
+    Months not fully covered are null. Keeps models that were in some month's top `top`."""
+    daily: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    basis: dict[str, str] = {}
+
+    def spread(week: str, slug: str, usd: float, kind: str) -> None:
+        start = date.fromisoformat(week)
+        for k in range(7):
+            d = (start + timedelta(days=k)).isoformat()
+            daily[d][slug] += usd / 7
+            basis[d] = kind
+
+    for r in archived:
+        spread(r["week"], r["permaslug"], float(r["spend_usd"] or 0), "reported")
+    for r in estimated:
+        spread(r["week"], r["permaslug"], float(r["spend_usd"] or 0), "estimated")
+    live_days = sorted({r["date"] for r in live})
+    if live_days:
+        for d in [d for d in daily if d >= live_days[0]]:
+            del daily[d], basis[d]
+        for r in live:
+            daily[r["date"]][r["permaslug"]] += float(r["spend_usd"] or 0)
+            basis[r["date"]] = "site"
+    if not basis:
+        return {"months": [], "basis": [], "models": []}
+
+    first, end = date.fromisoformat(min(basis)), date.fromisoformat(max(basis)) + timedelta(days=1)
+    month = date(first.year, first.month, 1)
+    months: list[str] = []
+    kinds: list[str | None] = []
+    spend: dict[str, dict[int, float]] = defaultdict(dict)
+    while True:
+        nxt = date(month.year + month.month // 12, month.month % 12 + 1, 1)
+        if nxt > end:
+            break
+        span = [(month + timedelta(days=j)).isoformat() for j in range((nxt - month).days)]
+        tot: dict[str, float] = defaultdict(float)
+        if all(s in basis for s in span):
+            for s in span:
+                for slug, v in daily[s].items():
+                    tot[slug] += v
+        if months or sum(tot.values()) >= min_month_usd:
+            i = len(months)
+            months.append(month.isoformat()[:7])
+            got = {basis[s] for s in span} if tot else set()
+            kinds.append("+".join(b for b in SPEND_BASIS if b in got) or None)
+            for slug, v in tot.items():
+                spend[slug][i] = v
+        month = nxt
+
+    keep: set[str] = set()
+    for i in range(len(months)):
+        ranked = sorted((s for s in spend if spend[s].get(i)), key=lambda s: -spend[s][i])
+        keep.update(ranked[:top])
+    models = [
+        {
+            "id": slug,
+            "name": _model_name(slug, cat),
+            "lab": lab_of(author_of(slug)),
+            "spend": [
+                round(spend[slug][i]) if i in spend[slug] else None for i in range(len(months))
+            ],
+        }
+        for slug in keep
+    ]
+    models.sort(key=lambda m: -max(v or 0 for v in m["spend"]))
+    return {"months": months, "basis": kinds, "models": models}
