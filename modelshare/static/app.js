@@ -502,8 +502,8 @@ function mmChart() {
   const c = mk("mm-chart");
   c.setOption({
     ...base(),
-    legend: { ...lg, data: M.models.map((m) => m.name), selected: Object.fromEntries(M.models.map((m) => [m.name, on.has(m.name)])) },
-    grid: { ...base().grid, top: 24, right: mob() ? 8 : 200, bottom: mob() ? 74 : 28 },
+    legend: { ...lg, ...(mob() ? { textStyle: { ...lg.textStyle, width: 96, overflow: "truncate", ellipsis: "…" } } : {}), data: M.models.map((m) => m.name), selected: Object.fromEntries(M.models.map((m) => [m.name, on.has(m.name)])) },
+    grid: { ...base().grid, top: 24, right: mob() ? 24 : 200, bottom: mob() ? 74 : 28 },
     tooltip: { ...base().tooltip, formatter: (p) => {
       const i = p[0].dataIndex, rows = p.filter((x) => x.seriesName && x.value != null).sort((a, b) => b.value - a.value);
       return `<div style="font-weight:600">${esc(monthYear(xs[i]))}</div><div style="color:#888;margin-bottom:3px">${esc(basisText(M.basis[i]))}</div>` +
