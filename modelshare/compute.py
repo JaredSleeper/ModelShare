@@ -664,8 +664,19 @@ def model_monthly(
             daily[d][slug] += usd / 7
             basis[d] = kind
 
+    reported: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for r in archived:
-        spread(r["week"], r["permaslug"], float(r["spend_usd"] or 0), "reported")
+        reported[r["week"]][r["permaslug"]] += float(r["spend_usd"] or 0)
+    # A single week missing between two archived weeks gets their average.
+    for wk in list(reported):
+        nxt = (date.fromisoformat(wk) + timedelta(days=7)).isoformat()
+        after = (date.fromisoformat(wk) + timedelta(days=14)).isoformat()
+        if nxt not in reported and after in reported:
+            for slug in reported[wk].keys() | reported[after].keys():
+                reported[nxt][slug] = (reported[wk].get(slug, 0) + reported[after].get(slug, 0)) / 2
+    for wk, by in reported.items():
+        for slug, usd in by.items():
+            spread(wk, slug, usd, "reported")
     for r in estimated:
         spread(r["week"], r["permaslug"], float(r["spend_usd"] or 0), "estimated")
     live_days = sorted({r["date"] for r in live})
