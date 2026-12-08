@@ -197,3 +197,48 @@ def test_model_monthly_fills_one_missing_reported_week():
     out = compute.model_monthly(archived, [], [], {})
     assert out["basis"] == ["reported+interpolated"]
     assert out["models"][0]["spend"] == [310_000]
+
+
+def _june(lab, usd, tokens=10):
+    return [
+        {"week": w, "lab": lab, "tokens": tokens, "spend_usd": usd, "basis": "priced tokens"}
+        for w in ("2026-06-01", "2026-06-08", "2026-06-15", "2026-06-22")
+    ]
+
+
+def test_anchor_matches_closed_shares_and_keeps_their_total():
+    shares = {"labs": ["anthropic", "x-ai"], "months": {"2026-06": [75, 25]}}
+    out = estimates.anchor(_june("anthropic", 100.0) + _june("x-ai", 100.0), [], [], shares)
+    assert {(r["lab"], r["spend_usd"]) for r in out} == {("anthropic", 150.0), ("x-ai", 50.0)}
+
+
+def test_anchor_adds_a_missing_lab_without_tokens():
+    shares = {"labs": ["anthropic", "x-ai"], "months": {"2026-06": [75, 25]}}
+    rows = _june("anthropic", 100.0) + _june("other", 5.0, tokens=30)
+    out = estimates.anchor(rows, [], [], shares)
+    assert {(r["lab"], r["spend_usd"], r["tokens"]) for r in out} == {
+        ("anthropic", 100.0, 10),
+        ("other", 5.0, 30),
+        ("x-ai", 33.33, 0),
+    }
+    assert len(out) == 12
+
+
+def test_anchor_skips_months_with_few_estimated_days():
+    shares = {"labs": ["anthropic", "x-ai"], "months": {"2026-06": [75, 25]}}
+    rows = _june("anthropic", 100.0)[:1] + _june("x-ai", 100.0)[:1]
+    assert estimates.anchor(rows, [], [], shares) == rows
+
+
+def test_anchor_leaves_weeks_alone_when_site_days_start_midweek():
+    shares = {"labs": ["anthropic", "x-ai"], "months": {}}
+    rows = _june("anthropic", 70.0)[-1:]
+    site = [{"date": "2026-06-25", "lab": "anthropic", "spend_usd": 1.0}]
+    assert estimates.anchor(rows, [], site, shares) == rows
+
+
+def test_anchor_counts_two_estimated_weeks_as_fourteen_days():
+    shares = {"labs": ["anthropic", "x-ai"], "months": {"2026-06": [75, 25]}}
+    rows = _june("anthropic", 100.0)[:2] + _june("x-ai", 100.0)[:2]
+    out = estimates.anchor(rows, [], [], shares)
+    assert {(r["lab"], r["spend_usd"]) for r in out} == {("anthropic", 150.0), ("x-ai", 50.0)}

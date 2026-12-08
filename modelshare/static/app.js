@@ -521,7 +521,7 @@ function mmChart() {
   const rng = ([a, b]) => (a === b ? monthYear(a) : `${monthYear(a)}–${monthYear(b)}`);
   $("mm-note").textContent = "Estimated spend per model in each complete calendar month, without bring-your-own-key spend. " +
     (rep ? `${rng(rep)}: spend OpenRouter reported. ` : "") +
-    (es ? `${rng(es)}: each model's weekly tokens times its lab's estimated $/token, so a lab's models all get the same rate, and only models in OpenRouter's weekly top list appear. ` : "") +
+    (es ? `${rng(es)}: each model's weekly tokens times its lab's estimated $/token (lab totals matched to OpenRouter's published closed-model spend shares), so a lab's models all get the same rate, and only models in OpenRouter's weekly top list appear. ` : "") +
     (si ? `${si[0] === si[1] ? monthYear(si[0]) : "From " + monthYear(si[0])}: this site's list-price estimates scaled to OpenRouter's reported spend shares. ` : "") +
     (gaps.length ? "Shaded months have no per-model data. " : "") +
     `Shows models that were in some month's top 5; the ${on.size} largest of the last 12 months are on. ${mob() ? "Tap the legend to add others from the top 12; a wider screen lists all models." : "Click the legend to add others."}`;

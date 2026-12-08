@@ -10,9 +10,12 @@ archive week with no copy) spend is estimated as lab tokens x lab $/token:
   each lab's reported / list-price ratio from mid-2025 copies that carry both;
   and this site's own estimates once full weeks are saved. Weeks between those anchors
   get a straight-line blend of the two nearest.
+- Each estimated month is then rescaled so Anthropic, OpenAI, Google and xAI split it
+  as in OpenRouter's published closed-model spend shares (closed_shares.json).
 The result is committed as archive_estimates.json.gz.
 
     python -m modelshare.estimates PAGES_DIR PRICES_DIR LIVE_PAYLOAD_JSON
+    python -m modelshare.estimates anchor LIVE_PAYLOAD_JSON   # re-anchor only
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from modelshare import archive, compute
 FIRST_WEEK = "2024-09-30"
 MIN_PRICED = 0.5
 MIN_CALIBRATION_USD = 100_000
+SHARES_FILE = Path(__file__).with_name("closed_shares.json")
+MIN_ANCHOR_DAYS = 14
 
 
 def _monday(d: date) -> date:
@@ -289,6 +294,114 @@ def model_rows(lab_rows: list[dict], weekly_models: dict) -> list[dict]:
     return out
 
 
+def site_days(live: dict) -> list[dict]:
+    """The live payload's daily spend by lab as rows {date, lab, spend_usd}."""
+    return [
+        {"date": d, "lab": lab["id"], "spend_usd": v}
+        for lab in live.get("labs") or []
+        for d, v in zip(live.get("dates") or [], lab["spend"], strict=True)
+        if v is not None
+    ]
+
+
+def anchor(
+    rows: list[dict], reported: list[dict], site: list[dict], shares: dict, rounds: int = 40
+) -> list[dict]:
+    """Rescale estimated weeks so each month's spend split between the labs in
+    OpenRouter's closed-model share chart matches that chart. Months with fewer than
+    MIN_ANCHOR_DAYS estimated days are left alone. Each month keeps the total of the
+    labs that have estimated rows; a lab with none that month (its tokens sit in
+    "other", whose cheaper rate prices them) gets rows with spend but no tokens."""
+    labs, target = shares["labs"], shares["months"]
+    first_site = min((r["date"] for r in site), default="9999")
+    fixed: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for r in reported:
+        start = date.fromisoformat(r["week"])
+        lab = compute.lab_of(compute.author_of(r["permaslug"]))
+        for k in range(7):
+            d = (start + timedelta(days=k)).isoformat()
+            fixed[d[:7]][lab] += float(r["spend_usd"] or 0) / 7
+    for r in site:
+        fixed[r["date"][:7]][r["lab"]] += float(r["spend_usd"] or 0)
+
+    def months_of(week: str) -> dict[str, float]:
+        start = date.fromisoformat(week)
+        out: dict[str, float] = defaultdict(float)
+        for k in range(7):
+            d = (start + timedelta(days=k)).isoformat()
+            if d < first_site:
+                out[d[:7]] += 1 / 7
+        return out
+
+    rows = [dict(r) for r in rows]
+    days: dict[str, float] = defaultdict(float)
+    for r in rows:
+        if r["lab"] == labs[0]:
+            for m, f in months_of(r["week"]).items():
+                days[m] += round(7 * f)
+    anchored = {m for m in target if days[m] >= MIN_ANCHOR_DAYS}
+
+    def est() -> dict[str, dict[str, float]]:
+        out: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+        for r in rows:
+            for m, f in months_of(r["week"]).items():
+                out[m][r["lab"]] += r["spend_usd"] * f
+        return out
+
+    before = est()
+    added: set[tuple[str, str]] = set()
+    total: dict[str, float] = {}
+    for m in anchored:
+        weeks = {r["week"] for r in rows if m in months_of(r["week"])}
+        missing = [lab for lab in labs if not before[m][lab] and target[m][labs.index(lab)]]
+        for wk in sorted(weeks):
+            for lab in missing:
+                if (wk, lab) not in added:
+                    rows.append(
+                        {"week": wk, "lab": lab, "tokens": 0, "spend_usd": 1.0, "basis": ""}
+                    )
+                    added.add((wk, lab))
+        kept = sum(before[m][lab] + fixed[m][lab] for lab in labs if lab not in missing)
+        gone = sum(target[m][labs.index(lab)] for lab in missing) / sum(target[m])
+        total[m] = kept / (1 - gone)
+
+    for _ in range(rounds):
+        now = est()
+        factor = {
+            (m, lab): max(total[m] * target[m][i] / sum(target[m]) - fixed[m][lab], 0.0)
+            / now[m][lab]
+            for m in anchored
+            for i, lab in enumerate(labs)
+            if now[m][lab]
+        }
+        for r in rows:
+            if r["lab"] in labs:
+                share = months_of(r["week"])
+                r["spend_usd"] *= (
+                    1
+                    - sum(share.values())
+                    + sum(f * factor.get((m, r["lab"]), 1.0) for m, f in share.items())
+                )
+
+    basis = {r["week"]: r["basis"] for r in rows if r["basis"]}
+    for r in rows:
+        if (r["week"], r["lab"]) in added:
+            r["basis"] = basis.get(r["week"], "interpolated price")
+    for r in rows:
+        r["spend_usd"] = round(r["spend_usd"], 2)
+    return sorted(rows, key=lambda r: (r["week"], r["lab"]))
+
+
+def main_anchor(live_payload: str) -> None:
+    """Re-anchor the committed estimates to the closed-model share chart."""
+    live = json.loads(Path(live_payload).read_text())
+    shares = json.loads(SHARES_FILE.read_text())
+    rows = anchor(archive.load(archive.ESTIMATE_FILE), archive.load(), site_days(live), shares)
+    body = json.dumps(rows, separators=(",", ":")).encode()
+    archive.ESTIMATE_FILE.write_bytes(gzip.compress(body, mtime=0))
+    print(f"{len(rows)} rows")
+
+
 def main_models(live_payload: str) -> None:
     """Write per-model estimates for the estimated weeks the live model chart covers."""
     live = json.loads(Path(live_payload).read_text())
@@ -333,6 +446,7 @@ def main(pages_dir: str, prices_dir: str, live_payload: str) -> None:
     scale = calibration(overlap, prices)
     print("reported / list price:", {k or "all": round(v, 2) for k, v in scale.items()})
     rows = build(archive.load(), charts, boards, prices, site, last_week, scale)
+    rows = anchor(rows, archive.load(), site_days(live), json.loads(SHARES_FILE.read_text()))
     body = json.dumps(rows, separators=(",", ":")).encode()
     archive.ESTIMATE_FILE.write_bytes(gzip.compress(body, mtime=0))
     weeks = sorted({r["week"] for r in rows})
@@ -344,5 +458,7 @@ def main(pages_dir: str, prices_dir: str, live_payload: str) -> None:
 if __name__ == "__main__":
     if sys.argv[1] == "models":
         main_models(sys.argv[2])
+    elif sys.argv[1] == "anchor":
+        main_anchor(sys.argv[2])
     else:
         main(*sys.argv[1:4])
