@@ -339,7 +339,7 @@ def anchor(
     for r in rows:
         if r["lab"] == labs[0]:
             for m, f in months_of(r["week"]).items():
-                days[m] += 7 * f
+                days[m] += round(7 * f)
     anchored = {m for m in target if days[m] >= MIN_ANCHOR_DAYS}
 
     def est() -> dict[str, dict[str, float]]:
