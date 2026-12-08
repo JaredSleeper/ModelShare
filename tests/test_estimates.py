@@ -224,3 +224,10 @@ def test_anchor_skips_months_with_few_estimated_days():
     shares = {"labs": ["anthropic", "x-ai"], "months": {"2026-06": [75, 25]}}
     rows = _june("anthropic", 100.0)[:1] + _june("x-ai", 100.0)[:1]
     assert estimates.anchor(rows, [], [], shares) == rows
+
+
+def test_anchor_leaves_weeks_alone_when_site_days_start_midweek():
+    shares = {"labs": ["anthropic", "x-ai"], "months": {}}
+    rows = _june("anthropic", 70.0)[-1:]
+    site = [{"date": "2026-06-25", "lab": "anthropic", "spend_usd": 1.0}]
+    assert estimates.anchor(rows, [], site, shares) == rows

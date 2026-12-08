@@ -375,7 +375,9 @@ def anchor(
         for r in rows:
             if r["lab"] in labs:
                 share = months_of(r["week"])
-                r["spend_usd"] *= sum(f * factor.get((m, r["lab"]), 1.0) for m, f in share.items())
+                r["spend_usd"] *= 1 - sum(share.values()) + sum(
+                    f * factor.get((m, r["lab"]), 1.0) for m, f in share.items()
+                )
 
     other = {r["week"]: r for r in rows if r["lab"] == "other"}
     for r in rows:
