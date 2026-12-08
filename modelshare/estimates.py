@@ -311,8 +311,8 @@ def anchor(
     OpenRouter's closed-model share chart matches that chart. Months with fewer than
     MIN_ANCHOR_DAYS estimated days are left alone. Each month keeps the total of the
     labs that have estimated rows; a lab with none that month (its tokens sit in
-    "other") gets new rows priced at "other"'s rate, and "other" gives up the same
-    spend and tokens."""
+    "other") gets new rows, and "other" gives up as much of that spend as it has,
+    with tokens at its own rate."""
     labs, target = shares["labs"], shares["months"]
     first_site = min((r["date"] for r in site), default="9999")
     fixed: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
@@ -375,21 +375,22 @@ def anchor(
         for r in rows:
             if r["lab"] in labs:
                 share = months_of(r["week"])
-                r["spend_usd"] *= 1 - sum(share.values()) + sum(
-                    f * factor.get((m, r["lab"]), 1.0) for m, f in share.items()
+                r["spend_usd"] *= (
+                    1
+                    - sum(share.values())
+                    + sum(f * factor.get((m, r["lab"]), 1.0) for m, f in share.items())
                 )
 
     other = {r["week"]: r for r in rows if r["lab"] == "other"}
     for r in rows:
         if (r["week"], r["lab"]) in added:
             o = other.get(r["week"])
-            usd = min(r["spend_usd"], o["spend_usd"]) if o else 0.0
             r["basis"] = o["basis"] if o else "interpolated price"
             if o and o["spend_usd"]:
+                usd = min(r["spend_usd"], o["spend_usd"])
                 r["tokens"] = round(o["tokens"] * usd / o["spend_usd"])
                 o["tokens"] -= r["tokens"]
                 o["spend_usd"] -= usd
-            r["spend_usd"] = usd
     for r in rows:
         r["spend_usd"] = round(r["spend_usd"], 2)
     return sorted((r for r in rows if r["tokens"]), key=lambda r: (r["week"], r["lab"]))
