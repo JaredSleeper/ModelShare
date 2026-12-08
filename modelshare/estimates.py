@@ -311,8 +311,7 @@ def anchor(
     OpenRouter's closed-model share chart matches that chart. Months with fewer than
     MIN_ANCHOR_DAYS estimated days are left alone. Each month keeps the total of the
     labs that have estimated rows; a lab with none that month (its tokens sit in
-    "other") gets new rows, and "other" gives up as much of that spend as it has,
-    with tokens at its own rate."""
+    "other", whose cheaper rate prices them) gets rows with spend but no tokens."""
     labs, target = shares["labs"], shares["months"]
     first_site = min((r["date"] for r in site), default="9999")
     fixed: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
@@ -357,8 +356,11 @@ def anchor(
         missing = [lab for lab in labs if not before[m][lab] and target[m][labs.index(lab)]]
         for wk in sorted(weeks):
             for lab in missing:
-                rows.append({"week": wk, "lab": lab, "tokens": 0, "spend_usd": 1.0, "basis": ""})
-                added.add((wk, lab))
+                if (wk, lab) not in added:
+                    rows.append(
+                        {"week": wk, "lab": lab, "tokens": 0, "spend_usd": 1.0, "basis": ""}
+                    )
+                    added.add((wk, lab))
         kept = sum(before[m][lab] + fixed[m][lab] for lab in labs if lab not in missing)
         gone = sum(target[m][labs.index(lab)] for lab in missing) / sum(target[m])
         total[m] = kept / (1 - gone)
@@ -381,19 +383,13 @@ def anchor(
                     + sum(f * factor.get((m, r["lab"]), 1.0) for m, f in share.items())
                 )
 
-    other = {r["week"]: r for r in rows if r["lab"] == "other"}
+    basis = {r["week"]: r["basis"] for r in rows if r["basis"]}
     for r in rows:
         if (r["week"], r["lab"]) in added:
-            o = other.get(r["week"])
-            r["basis"] = o["basis"] if o else "interpolated price"
-            if o and o["spend_usd"]:
-                usd = min(r["spend_usd"], o["spend_usd"])
-                r["tokens"] = round(o["tokens"] * usd / o["spend_usd"])
-                o["tokens"] -= r["tokens"]
-                o["spend_usd"] -= usd
+            r["basis"] = basis.get(r["week"], "interpolated price")
     for r in rows:
         r["spend_usd"] = round(r["spend_usd"], 2)
-    return sorted((r for r in rows if r["tokens"]), key=lambda r: (r["week"], r["lab"]))
+    return sorted(rows, key=lambda r: (r["week"], r["lab"]))
 
 
 def main_anchor(live_payload: str) -> None:

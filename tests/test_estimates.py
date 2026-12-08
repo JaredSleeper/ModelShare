@@ -212,12 +212,16 @@ def test_anchor_matches_closed_shares_and_keeps_their_total():
     assert {(r["lab"], r["spend_usd"]) for r in out} == {("anthropic", 150.0), ("x-ai", 50.0)}
 
 
-def test_anchor_moves_a_missing_lab_out_of_other():
+def test_anchor_adds_a_missing_lab_without_tokens():
     shares = {"labs": ["anthropic", "x-ai"], "months": {"2026-06": [75, 25]}}
-    rows = _june("anthropic", 100.0) + _june("other", 50.0, tokens=30)
+    rows = _june("anthropic", 100.0) + _june("other", 5.0, tokens=30)
     out = estimates.anchor(rows, [], [], shares)
-    by = {(r["lab"], r["spend_usd"], r["tokens"]) for r in out}
-    assert by == {("anthropic", 100.0, 10), ("x-ai", 33.33, 20), ("other", 16.67, 10)}
+    assert {(r["lab"], r["spend_usd"], r["tokens"]) for r in out} == {
+        ("anthropic", 100.0, 10),
+        ("other", 5.0, 30),
+        ("x-ai", 33.33, 0),
+    }
+    assert len(out) == 12
 
 
 def test_anchor_skips_months_with_few_estimated_days():
@@ -238,13 +242,3 @@ def test_anchor_counts_two_estimated_weeks_as_fourteen_days():
     rows = _june("anthropic", 100.0)[:2] + _june("x-ai", 100.0)[:2]
     out = estimates.anchor(rows, [], [], shares)
     assert {(r["lab"], r["spend_usd"]) for r in out} == {("anthropic", 150.0), ("x-ai", 50.0)}
-
-
-def test_anchor_keeps_a_missing_labs_share_when_other_runs_short():
-    shares = {"labs": ["anthropic", "x-ai"], "months": {"2026-06": [75, 25]}}
-    rows = _june("anthropic", 100.0) + _june("other", 5.0, tokens=30)
-    out = estimates.anchor(rows, [], [], shares)
-    assert {(r["lab"], r["spend_usd"], r["tokens"]) for r in out} == {
-        ("anthropic", 100.0, 10),
-        ("x-ai", 33.33, 30),
-    }
