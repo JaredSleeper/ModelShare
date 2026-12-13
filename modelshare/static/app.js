@@ -300,7 +300,7 @@ function launchChart() {
   sel.length = 1;
   launched().filter((m) => !shown.has(m.id)).forEach((m) => sel.add(new Option(m.name, m.id)));
   sel.value = "";
-  $("launch-clear").hidden = !LV.add.length;
+  $("launch-clear").hidden = shown.size === launchTop().length;
   if (location.hash.startsWith("#launch-curves")) history.replaceState(null, "", launchHash());
   $("launch-title").textContent = t.title;
   $("launch-sub").textContent = t.sub;
