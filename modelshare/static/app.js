@@ -273,7 +273,7 @@ function launchOption(forExport) {
         return `<div style="display:flex;gap:14px;justify-content:space-between"><span>${x.marker}${esc(x.seriesName)} <span style="color:#999">${esc(short(on))}</span></span><b>${fmtv(x.value[1])}</b></div>`;
       }).join("");
     } },
-    xAxis: { type: "value", name: "Days since release", nameLocation: "middle", nameGap: 24, nameTextStyle: { color: "#666", fontSize: fs }, axisLabel: { color: "#888", fontSize: fs }, splitLine: { show: false }, minInterval: 1, min: 0, max: "dataMax", axisLine: { lineStyle: { color: "#ccc" } } },
+    xAxis: { type: "value", name: "Days since release", nameLocation: "middle", nameGap: 24, nameTextStyle: { color: "#666", fontSize: fs }, axisLabel: { color: "#888", fontSize: fs, showMaxLabel: false }, splitLine: { show: false }, minInterval: 1, min: 0, max: "dataMax", axisLine: { lineStyle: { color: "#ccc" } } },
     yAxis: { type: lg ? "log" : "value", name: yName, nameTextStyle: { color: "#666", fontSize: fs, align: "left" }, min: lg ? floor : 0, axisLabel: { color: "#888", fontSize: fs, formatter: fmtv }, splitLine: { lineStyle: { color: "#f0efea" } } },
     series,
   };
@@ -300,7 +300,8 @@ function launchChart() {
   sel.length = 1;
   launched().filter((m) => !shown.has(m.id)).forEach((m) => sel.add(new Option(m.name, m.id)));
   sel.value = "";
-  $("launch-clear").hidden = !LV.add.length;
+  $("launch-clear").hidden = shown.size === launchTop().length;
+  if (location.hash.startsWith("#launch-curves")) history.replaceState(null, "", launchHash());
   $("launch-title").textContent = t.title;
   $("launch-sub").textContent = t.sub;
   $("launch-note").textContent = t.note;
