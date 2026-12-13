@@ -198,7 +198,7 @@ function shades(hex, n) {
   });
 }
 
-const LV = { view: "day", log: true, lab: "" };
+const LV = { view: "day", log: true, lab: "", add: [] };
 
 function hsl(hex) {
   const [r, g, b] = hex.match(/\w\w/g).map((x) => parseInt(x, 16) / 255);
@@ -216,11 +216,20 @@ function labShade(hex, k) {
   return `hsl(${h.toFixed(0)} ${Math.max(s, 25).toFixed(0)}% ${Math.min(80, Math.max(14, l + step)).toFixed(0)}%)`;
 }
 
+// Ranks by average daily spend over the last 7 days, not counting release day, so a
+// model released this week competes with older launches.
+function launchRecent(m) {
+  const i0 = D.dates.indexOf(m.created) + 1, d = m.spend.slice(Math.max(i0, D.dates.length - 7));
+  return d.length ? sum(d) / d.length : 0;
+}
+function launched() {
+  return D.models.filter((m) => m.created && m.created > D.dates[0] && m.share_month > 0)
+    .sort((a, b) => launchRecent(b) - launchRecent(a));
+}
+function launchTop() { return launched().slice(0, mob() ? 8 : 10); }
 function launchModels() {
-  const start = D.dates[0];
-  const n = mob() ? 8 : 10;
-  return D.models.filter((m) => m.created && m.created > start && m.share_month > 0)
-    .sort((a, b) => b.share_month - a.share_month).slice(0, n);
+  const top = launchTop();
+  return [...top, ...launched().filter((m) => LV.add.includes(m.id) && !top.includes(m))];
 }
 
 function launchOption(forExport) {
@@ -274,7 +283,9 @@ function launchText() {
   const key = S.metric, cum = LV.view === "cum";
   const what = key === "spend" ? "spend" : "tokens";
   const title = cum ? `Launch curves: total ${what} since release` : `Launch curves: daily ${what} after release`;
-  const sub = `Top ${launchModels().length} models on OpenRouter released since ${short(D.dates[0])}, ranked by share of 30-day spend. ` +
+  const n = launchTop().length, added = launchModels().slice(n).map((m) => m.name);
+  const sub = `Top ${n} models on OpenRouter released since ${short(D.dates[0])}, ranked by average daily spend over the last 7 days` +
+    (added.length ? `, plus ${added.join(", ")}. ` : ". ") +
     (cum ? "Each line starts on the model's release day." : "Each line starts the day after release, as a 7-day average.") + " Color shows the lab; a lab's second and third models are dashed and dotted.";
   const note = (key === "spend"
     ? "Daily spend is an estimate: tokens priced at OpenRouter list prices, scaled to OpenRouter's reported spend shares for the day where saved, otherwise for 30 days. "
@@ -285,6 +296,11 @@ function launchText() {
 
 function launchChart() {
   const t = launchText();
+  const sel = $("launch-add"), shown = new Set(launchModels().map((m) => m.id));
+  sel.length = 1;
+  launched().filter((m) => !shown.has(m.id)).forEach((m) => sel.add(new Option(m.name, m.id)));
+  sel.value = "";
+  $("launch-clear").hidden = !LV.add.length;
   $("launch-title").textContent = t.title;
   $("launch-sub").textContent = t.sub;
   $("launch-note").textContent = t.note;
@@ -339,6 +355,7 @@ function launchPng() {
 function launchHash() {
   const q = new URLSearchParams({ metric: S.metric, view: LV.view, log: LV.log ? "1" : "0" });
   if (LV.lab) q.set("lab", LV.lab);
+  if (LV.add.length) q.set("add", LV.add.join(","));
   return "#launch-curves?" + q.toString();
 }
 
@@ -350,6 +367,8 @@ function launchFromHash() {
   if (q.get("log") === "0") LV.log = false;
   if (q.get("lab") && D.lab_meta[q.get("lab")]) LV.lab = q.get("lab");
   if (q.get("metric") === "tokens") S.metric = "tokens";
+  const ids = new Set(D.models.map((m) => m.id));
+  LV.add = (q.get("add") || "").split(",").filter((id) => ids.has(id));
   const pick = (ctl, v) => document.querySelectorAll(`.seg[data-ctl="${ctl}"] button`).forEach((b) => b.classList.toggle("on", b.dataset.v === v));
   pick("launchview", LV.view); pick("metric", S.metric);
   $("logy").checked = LV.log;
@@ -361,6 +380,8 @@ function wireLaunch() {
   launchFromHash();
   sel.value = LV.lab;
   sel.onchange = () => { LV.lab = sel.value; launchChart(); };
+  $("launch-add").onchange = (e) => { if (e.target.value) { LV.add.push(e.target.value); launchChart(); } };
+  $("launch-clear").onclick = () => { LV.add = []; launchChart(); };
   $("logy").onchange = () => { LV.log = $("logy").checked; launchChart(); };
   $("launch-png").onclick = launchPng;
   $("launch-link").onclick = () => {
