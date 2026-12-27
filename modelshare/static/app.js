@@ -564,7 +564,7 @@ function tsChart() {
   if (!T || !T.dates.length) { $("ts-note").textContent = "No spend data yet."; return; }
   const xs = T.dates, last = xs.length - 1;
   const start = (i) => short(new Date(day(xs[i]) - 6 * 864e5).toISOString().slice(0, 10));
-  const est = runsOf(T.basis, (b) => b.split("+").includes("estimated")).filter(([a, b]) => b - a >= 7);
+  const est = runsOf(T.basis, (b) => b.split("+").includes("estimated")).filter(([a, b]) => b - a >= 60);
   const c = mk("ts-chart");
   c.setOption({
     ...base(),
@@ -581,7 +581,7 @@ function tsChart() {
       data: T.spend.map((v) => (TS.log && v <= 0 ? null : v)),
       lineStyle: { width: 2, color: "#222" }, itemStyle: { color: "#222" },
       markArea: { silent: true, label: { color: "#999", fontSize: 11, position: "insideTop" },
-        data: est.map(([a, b]) => [{ xAxis: xs[a], name: b - a >= 60 ? "Estimated" : "", itemStyle: { color: "rgba(0,0,0,0.04)" } }, { xAxis: xs[b] }]) },
+        data: est.map(([a, b]) => [{ xAxis: xs[a], name: "Estimated", itemStyle: { color: "rgba(0,0,0,0.04)" } }, { xAxis: xs[b] }]) },
     }],
   }, true);
   const span = (k) => { const r = runsOf(T.basis, (b) => b.split("+").includes(k)); return r.length ? [xs[r[0][0]], xs[r[r.length - 1][1]]] : null; };
