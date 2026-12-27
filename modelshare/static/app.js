@@ -591,7 +591,7 @@ function tsChart() {
     (rep ? `${rng(rep)}: spend OpenRouter reported. ` : "") +
     (es ? `Shaded ${rng(es)}: estimated from each lab's weekly tokens times its estimated $/token, so the level is less certain. ` : "") +
     (si ? `From ${monthYear(si[0])}: this site's list-price estimates scaled to OpenRouter's reported spend shares. ` : "") +
-    "Same months and basis as the monthly spend download.";
+    "Same basis as the monthly spend download, which covers only the last 24 months.";
 }
 
 function renderAll() { mainChart(); labsTable(); mixChart(); launchChart(); taskChart(); modelsTable(); appsTable(); ocChart(); mtdTable(); mmChart(); tsChart(); }
