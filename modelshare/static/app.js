@@ -560,8 +560,11 @@ function summary() {
 
 const TS = { log: false };
 function tsChart() {
-  const T = D.trailing_total;
-  if (!T || !T.dates.length) { $("ts-note").textContent = "No spend data yet."; return; }
+  const R = D.trailing_total;
+  if (!R || !R.dates.length) { $("ts-note").textContent = "No spend data yet."; return; }
+  // The archive's first few days carry only a few dollars, so start once a week passes $1K.
+  const i0 = Math.max(0, R.spend.findIndex((v) => v >= 1000));
+  const T = { dates: R.dates.slice(i0), spend: R.spend.slice(i0), basis: R.basis.slice(i0) };
   const xs = T.dates;
   let last = xs.length - 1;
   while (last > 0 && T.spend[last] == null) last--;
@@ -571,7 +574,7 @@ function tsChart() {
   c.setOption({
     ...base(),
     legend: { show: false },
-    grid: { ...base().grid, top: 24, right: mob() ? 16 : 40, bottom: 28 },
+    grid: { ...base().grid, top: 24, right: mob() ? 28 : 40, bottom: 28 },
     tooltip: { ...base().tooltip, formatter: (p) => {
       const i = p[0].dataIndex;
       return `<div style="font-weight:600">7 days to ${esc(short(xs[i]))}, ${xs[i].slice(0, 4)}</div>` +
