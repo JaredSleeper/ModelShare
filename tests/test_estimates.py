@@ -125,7 +125,9 @@ def test_trailing_total_restarts_after_a_gap():
     ]
     live = [{"date": "2025-01-26", "permaslug": "openai/o", "spend_usd": 0.0}]
     out = compute.trailing_total(archived, [], live)
-    assert out["dates"] == ["2025-01-12", "2025-01-26"]
+    assert out["dates"] == [f"2025-01-{d}" for d in range(12, 27)]
+    assert out["spend"][0] == 7.0 and out["spend"][-1] == 6.0
+    assert out["spend"][1:-1] == [None] * 13 and out["basis"][1] == ""
 
 
 def test_estimate_file_covers_gap_until_live_data():

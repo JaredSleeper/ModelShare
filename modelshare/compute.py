@@ -652,8 +652,9 @@ def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dic
 
 
 def trailing_total(archived, estimated, live: list[dict], days: int = 7) -> dict:
-    """All labs' spend over the trailing `days` for each day with a full window of data,
-    through the last live day. Basis lists every kind of day in the window."""
+    """All labs' spend over the trailing `days` for each day through the last live day.
+    Days whose window isn't fully covered are null, so gaps stay visible. Basis lists
+    every kind of day in the window."""
     daily, basis, live_days = _daily_lab_spend(archived, estimated, live)
     out: dict[str, list] = {"dates": [], "spend": [], "basis": []}
     if not live_days:
@@ -669,6 +670,10 @@ def trailing_total(archived, estimated, live: list[dict], days: int = 7) -> dict
             out["dates"].append(s)
             out["spend"].append(round(sum(sum(daily[w].values()) for w in window), 2))
             out["basis"].append("+".join(b for b in SPEND_BASIS if b in kinds))
+        elif out["dates"]:
+            out["dates"].append(s)
+            out["spend"].append(None)
+            out["basis"].append("")
         d += timedelta(days=1)
     return out
 
