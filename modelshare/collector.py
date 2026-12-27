@@ -189,6 +189,42 @@ async def _backfill_byok(connection: asyncpg.Connection) -> None:
     )
 
 
+# A stored day's spend normally lands within about 10% of its list-price total.
+_INFLATED_DAY = 1.15
+
+
+async def _rescale_inflated_days(connection: asyncpg.Connection, bundle: dict) -> None:
+    """Bring back to their list-price total the days saved while audio models priced
+    per second were counted as per-token cost, which inflated the total split between
+    models; the day's split between models is kept. Only days in a 31-day window that
+    held such cost are touched, and once the build re-prices those rows to zero this
+    finds nothing."""
+    from modelshare.compute import MAX_TOKEN_PRICE, _f, _prices
+
+    slugs = [
+        s
+        for s, p in _prices(bundle).items()
+        if max(_f(p.get("prompt")), _f(p.get("completion"))) > MAX_TOKEN_PRICE
+    ]
+    first = await connection.fetchval(
+        "SELECT min(date) FROM daily WHERE permaslug = ANY($1::text[]) AND est_usd > 0", slugs
+    )
+    if first is None:
+        return
+    await connection.execute(
+        """
+        WITH d AS (
+            SELECT date, sum(spend_usd) AS s, sum(est_usd) AS e FROM daily
+            WHERE date >= $2 GROUP BY date
+        )
+        UPDATE daily SET spend_usd = daily.spend_usd * d.e / d.s, updated_at = now()
+        FROM d WHERE daily.date = d.date AND d.e > 0 AND d.s > $1 * d.e
+        """,
+        _INFLATED_DAY,
+        first - timedelta(days=31),
+    )
+
+
 async def _upsert_daily(connection: asyncpg.Connection, rows: list[dict]) -> None:
     if not rows:
         return
@@ -338,6 +374,7 @@ async def restore_cache() -> None:
             bundle = json.loads(bundle)
         await _backfill_anchors(connection)
         await _backfill_byok(connection)
+        await _rescale_inflated_days(connection, bundle)
         anchors = await _load_anchors(connection)
         daily_rows = await _load_daily(connection)
         payload, changed = _build(bundle, daily_rows, anchors)

@@ -166,6 +166,36 @@ def test_list_cost_leaves_out_byok_tokens():
     assert half == pytest.approx(full / 2)
 
 
+def test_list_cost_skips_models_priced_per_second_of_audio():
+    assert compute.list_cost({"prompt": 1000, "completion": 0}, {"prompt": "1.2"}) == 0.0
+    pro = {"prompt": "0.00003", "completion": "0.00018"}
+    assert compute.list_cost({"prompt": 1000, "completion": 10}, pro) == pytest.approx(0.0318)
+
+
+def test_audio_model_does_not_inflate_other_models_spend():
+    day = "2026-12-01 00:00:00"
+    bundle = {
+        "fetched_at": "2026-12-03T06:00:00+00:00",
+        "models": [
+            {"id": "openai/o", "pricing": {"prompt": "0.000001", "completion": "0"}},
+            {"id": "fish/voice", "pricing": {"prompt": "1.2", "completion": "0"}},
+        ],
+        "activity": {
+            "openai/o": [{"date": day, "total_prompt_tokens": 1_000_000}],
+            "fish/voice": [{"date": day, "total_prompt_tokens": 1_000_000}],
+        },
+        "spend": {
+            "month": [
+                {"date": day, "model_permaslug": "openai/o", "rankingMetricValue": 0.9},
+                {"date": day, "model_permaslug": "fish/voice", "rankingMetricValue": 0.1},
+            ]
+        },
+    }
+    spend = {r["permaslug"]: r["spend_usd"] for r in compute.daily_rows(bundle)}
+    assert spend["openai/o"] == pytest.approx(0.9)
+    assert spend["fish/voice"] == pytest.approx(0.1)
+
+
 def _bundle_with_day(fetched_at, dates):
     rows = [
         {"date": d, "model_permaslug": s, "variant": "standard", "rankingMetricValue": v}
@@ -278,3 +308,50 @@ async def test_backfill_byok_fills_old_rows_from_snapshots_then_model_fractions(
     assert got["2026-10-10"] == (500, 20)
     assert got["2026-10-20"] == (900, 0)
     assert got["2026-10-01"] == (250, 10)
+
+
+async def test_rescale_inflated_days_brings_spend_back_to_list_price(monkeypatch):
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://postgres:postgres@localhost:5436/modelshare_test"
+    )
+    pool = await db.open_pool()
+    async with pool.acquire() as connection:
+        await connection.execute(
+            "TRUNCATE snapshots, daily, runs, day_rank_shares RESTART IDENTITY"
+        )
+        rows = [
+            ("2026-10-01", "anthropic/a", 10.0, 13.0),
+            ("2026-11-10", "anthropic/a", 10.0, 11.0),
+            ("2026-11-10", "openai/o", 10.0, 10.0),
+            ("2026-11-27", "anthropic/a", 10.0, 30.0),
+            ("2026-11-27", "openai/o", 10.0, 20.0),
+            ("2026-12-14", "fish/voice", 0.1, 0.1),
+        ]
+        await connection.executemany(
+            """
+            INSERT INTO daily (date, permaslug, variant, author, prompt, completion, cached,
+                               reasoning, byok_prompt, byok_completion, requests, est_usd,
+                               spend_usd)
+            VALUES ($1, $2, 'standard', 'x', 1, 1, 0, 0, 0, 0, 1, $3, $4)
+            """,
+            [(date.fromisoformat(d), s, e, v) for d, s, e, v in rows],
+        )
+        bundle = {"models": [{"id": "fish/voice", "pricing": {"prompt": "1.2"}}]}
+        await collector._rescale_inflated_days(connection, bundle)
+        await collector._rescale_inflated_days(connection, bundle)
+        got = {
+            (r["date"].isoformat(), r["permaslug"]): r["spend_usd"]
+            for r in await connection.fetch("SELECT * FROM daily")
+        }
+        await connection.execute("UPDATE daily SET est_usd = 0 WHERE permaslug = 'fish/voice'")
+        await connection.execute("UPDATE daily SET spend_usd = 40 WHERE date = '2026-11-27'")
+        await collector._rescale_inflated_days(connection, bundle)
+        untouched = await connection.fetchval(
+            "SELECT sum(spend_usd) FROM daily WHERE date = '2026-11-27'"
+        )
+    await db.close_pool()
+    assert untouched == 80.0
+    assert got[("2026-10-01", "anthropic/a")] == 13.0
+    assert got[("2026-11-10", "anthropic/a")] == 11.0
+    assert got[("2026-11-27", "anthropic/a")] == pytest.approx(12.0)
+    assert got[("2026-11-27", "openai/o")] == pytest.approx(8.0)
