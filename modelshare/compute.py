@@ -410,7 +410,7 @@ def payload(bundle: dict, rows: list[dict]) -> dict:
         "apps": _apps(feeds.get("apps")),
         "history": history(_archive_rows(), rows, cat),
         "model_monthly": model_monthly(_archive_rows(), _model_estimate_rows(), rows, cat),
-        "monthly_total": monthly_total(monthly(_archive_rows(), _estimate_rows(), rows, 120)),
+        "trailing_total": trailing_total(_archive_rows(), _estimate_rows(), rows),
         "lab_meta": {k: {"name": v[0], "color": v[1]} for k, v in LABS.items()}
         | {"other": {"name": OTHER[1], "color": OTHER[2]}},
     }
@@ -589,11 +589,10 @@ def _estimate_rows() -> tuple[dict, ...]:
     return tuple(archive.load(archive.ESTIMATE_FILE))
 
 
-def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dict]:
-    """Spend by lab for each of the last `months` complete calendar months.
-
-    Weekly archived and estimated totals are spread evenly over their 7 days; the
-    site's own daily rows replace them from the first live day on."""
+def _daily_lab_spend(archived, estimated, live: list[dict]):
+    """Spend by lab for each day, with its basis. Weekly archived and estimated totals are
+    spread evenly over their 7 days; the site's own daily rows replace them from the first
+    live day on."""
     daily: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     basis: dict[str, str] = {}
 
@@ -610,7 +609,7 @@ def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dic
         spread(r["week"], r["lab"], float(r["spend_usd"] or 0), "estimated")
     live_days = sorted({r["date"] for r in live})
     if not live_days:
-        return []
+        return daily, basis, live_days
     for d in [d for d in daily if d >= live_days[0]]:
         del daily[d], basis[d]
     for r in live:
@@ -618,6 +617,15 @@ def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dic
             r["spend_usd"] or 0
         )
         basis[r["date"]] = "site"
+    return daily, basis, live_days
+
+
+def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dict]:
+    """Spend by lab for each of the last `months` complete calendar months (see
+    `_daily_lab_spend`)."""
+    daily, basis, live_days = _daily_lab_spend(archived, estimated, live)
+    if not live_days:
+        return []
 
     end = date.fromisoformat(live_days[-1]) + timedelta(days=1)
     month = date(end.year, end.month, 1)
@@ -643,13 +651,26 @@ def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dic
     return out[::-1]
 
 
-def monthly_total(months: list[dict]) -> dict:
-    """All labs' spend summed for each month of `monthly`."""
-    return {
-        "months": [m["month"] for m in months],
-        "spend": [round(sum(m["labs"].values()), 2) for m in months],
-        "basis": [m["basis"] for m in months],
-    }
+def trailing_total(archived, estimated, live: list[dict], days: int = 7) -> dict:
+    """All labs' spend over the trailing `days` for each day with a full window of data,
+    through the last live day. Basis lists every kind of day in the window."""
+    daily, basis, live_days = _daily_lab_spend(archived, estimated, live)
+    out: dict[str, list] = {"dates": [], "spend": [], "basis": []}
+    if not live_days:
+        return out
+    end = date.fromisoformat(live_days[-1])
+    d = date.fromisoformat(min(basis))
+    window: list[str] = []
+    while d <= end:
+        s = d.isoformat()
+        window = [*window, s][-days:] if s in basis else []
+        if len(window) == days:
+            kinds = {basis[w] for w in window}
+            out["dates"].append(s)
+            out["spend"].append(round(sum(sum(daily[w].values()) for w in window), 2))
+            out["basis"].append("+".join(b for b in SPEND_BASIS if b in kinds))
+        d += timedelta(days=1)
+    return out
 
 
 MODEL_BASIS = ("reported", "interpolated", "estimated", "site")

@@ -104,16 +104,28 @@ def test_monthly_spreads_weeks_and_switches_to_live_days():
     assert round(feb["labs"]["anthropic"]) == 40 and feb["labs"]["google"] == 130.0
 
 
-def test_monthly_total_sums_labs():
-    months = [
-        {"month": "2025-01", "basis": "reported", "labs": {"openai": 1.004, "google": 2.0}},
-        {"month": "2025-02", "basis": "site", "labs": {}},
+def test_trailing_total_sums_seven_days_across_bases():
+    archived = [{"week": "2025-01-06", "permaslug": "openai/gpt-4o", "spend_usd": 70.0}]
+    est = [{"week": "2025-01-13", "lab": "anthropic", "spend_usd": 140.0}]
+    live = [
+        {"date": "2025-01-20", "author": "google", "permaslug": "google/g", "spend_usd": 50.0},
+        {"date": "2025-01-20", "author": "openai", "permaslug": "openai/o", "spend_usd": 5.0},
     ]
-    assert compute.monthly_total(months) == {
-        "months": ["2025-01", "2025-02"],
-        "spend": [3.0, 0],
-        "basis": ["reported", "site"],
-    }
+    out = compute.trailing_total(archived, est, live)
+    assert out["dates"] == [f"2025-01-{d}" for d in range(12, 21)]
+    assert out["spend"][0] == 70.0 and out["basis"][0] == "reported"
+    assert out["spend"][1] == 80.0 and out["basis"][1] == "reported+estimated"
+    assert out["spend"][-1] == round(6 * 20 + 55, 2) and out["basis"][-1] == "estimated+site"
+
+
+def test_trailing_total_restarts_after_a_gap():
+    archived = [
+        {"week": w, "permaslug": "openai/gpt-4o", "spend_usd": 7.0}
+        for w in ("2025-01-06", "2025-01-20")
+    ]
+    live = [{"date": "2025-01-26", "permaslug": "openai/o", "spend_usd": 0.0}]
+    out = compute.trailing_total(archived, [], live)
+    assert out["dates"] == ["2025-01-12", "2025-01-26"]
 
 
 def test_estimate_file_covers_gap_until_live_data():

@@ -560,11 +560,11 @@ function summary() {
 
 const TS = { log: false };
 function tsChart() {
-  const T = D.monthly_total;
-  if (!T || !T.months.length) { $("ts-note").textContent = "No monthly data yet."; return; }
-  const xs = T.months.map((m) => m + "-01"), last = T.months.length - 1;
-  // A lone estimated month (one missing archived week) can't be shaded, so only multi-month runs count.
-  const est = runsOf(T.basis, (b) => b.split("+").includes("estimated")).filter(([a, b]) => b > a);
+  const T = D.trailing_total;
+  if (!T || !T.dates.length) { $("ts-note").textContent = "No spend data yet."; return; }
+  const xs = T.dates, last = xs.length - 1;
+  const start = (i) => short(new Date(day(xs[i]) - 6 * 864e5).toISOString().slice(0, 10));
+  const est = runsOf(T.basis, (b) => b.split("+").includes("estimated")).filter(([a, b]) => b - a >= 7);
   const c = mk("ts-chart");
   c.setOption({
     ...base(),
@@ -572,26 +572,26 @@ function tsChart() {
     grid: { ...base().grid, top: 24, right: mob() ? 16 : 40, bottom: 28 },
     tooltip: { ...base().tooltip, formatter: (p) => {
       const i = p[0].dataIndex;
-      return `<div style="font-weight:600">${esc(monthYear(xs[i]))}</div><div style="color:#888;margin-bottom:3px">${esc(basisText(T.basis[i]))}</div><b>${usd(T.spend[i])}</b>`;
+      return `<div style="font-weight:600">7 days to ${esc(short(xs[i]))}, ${xs[i].slice(0, 4)}</div><div style="color:#888;margin-bottom:3px">${esc(basisText(T.basis[i]))}</div><b>${usd(T.spend[i])}</b>`;
     } },
     xAxis: { type: "category", boundaryGap: false, data: xs, axisLabel: { formatter: monthYear, color: "#888", hideOverlap: true }, axisLine: { lineStyle: { color: "#ddd" } }, axisTick: { show: false } },
     yAxis: { type: TS.log ? "log" : "value", splitLine: { lineStyle: { color: "#f0efea" } }, axisLabel: { color: "#888", formatter: usd } },
     series: [{
-      name: "Total spend", type: "line", symbol: "circle", symbolSize: 4, smooth: 0.15,
+      name: "Trailing 7-day spend", type: "line", symbol: "none", smooth: 0, sampling: "lttb",
       data: T.spend.map((v) => (TS.log && v <= 0 ? null : v)),
-      lineStyle: { width: 2.5, color: "#222" }, itemStyle: { color: "#222" },
+      lineStyle: { width: 2, color: "#222" }, itemStyle: { color: "#222" },
       markArea: { silent: true, label: { color: "#999", fontSize: 11, position: "insideTop" },
-        data: est.map(([a, b]) => [{ xAxis: xs[a], name: b - a >= 3 ? "Estimated" : "", itemStyle: { color: "rgba(0,0,0,0.04)" } }, { xAxis: xs[b] }]) },
+        data: est.map(([a, b]) => [{ xAxis: xs[a], name: b - a >= 60 ? "Estimated" : "", itemStyle: { color: "rgba(0,0,0,0.04)" } }, { xAxis: xs[b] }]) },
     }],
   }, true);
   const span = (k) => { const r = runsOf(T.basis, (b) => b.split("+").includes(k)); return r.length ? [xs[r[0][0]], xs[r[r.length - 1][1]]] : null; };
-  const rng = (r) => (r[0] === r[1] ? monthYear(r[0]) : `${monthYear(r[0])}–${monthYear(r[1])}`);
+  const rng = (r) => `${monthYear(r[0])}–${monthYear(r[1])}`;
   const rep = span("reported"), es = est.length ? [xs[est[0][0]], xs[est[est.length - 1][1]]] : null, si = span("site");
-  $("ts-note").textContent = `Estimated OpenRouter spend across all labs in each complete calendar month, without bring-your-own-key spend; ${monthYear(xs[last])}: ${usd(T.spend[last])}. ` +
+  $("ts-note").textContent = `Estimated OpenRouter spend across all labs over the 7 days to each date, without bring-your-own-key spend; ${start(last)}–${short(xs[last])}: ${usd(T.spend[last])}. ` +
     (rep ? `${rng(rep)}: spend OpenRouter reported. ` : "") +
     (es ? `Shaded ${rng(es)}: estimated from each lab's weekly tokens times its estimated $/token, so the level is less certain. ` : "") +
-    (si ? `From ${monthYear(si[0])}: this site's list-price estimates scaled to OpenRouter's reported spend shares. ` : "") +
-    "Same basis as the monthly spend download, which covers only the last 24 months.";
+    (si ? `From ${short(si[0])}, ${si[0].slice(0, 4)}: this site's list-price estimates scaled to OpenRouter's reported spend shares. ` : "") +
+    "Before this site's own data, weekly totals are spread evenly over their 7 days, so the line only shows week-to-week changes.";
 }
 
 function renderAll() { mainChart(); labsTable(); mixChart(); launchChart(); taskChart(); modelsTable(); appsTable(); ocChart(); mtdTable(); mmChart(); tsChart(); }
