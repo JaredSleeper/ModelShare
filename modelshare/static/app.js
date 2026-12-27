@@ -563,7 +563,8 @@ function tsChart() {
   const T = D.monthly_total;
   if (!T || !T.months.length) { $("ts-note").textContent = "No monthly data yet."; return; }
   const xs = T.months.map((m) => m + "-01"), last = T.months.length - 1;
-  const est = runsOf(T.basis, (b) => b.split("+").includes("estimated"));
+  // A lone estimated month (one missing archived week) can't be shaded, so only multi-month runs count.
+  const est = runsOf(T.basis, (b) => b.split("+").includes("estimated")).filter(([a, b]) => b > a);
   const c = mk("ts-chart");
   c.setOption({
     ...base(),
@@ -585,7 +586,7 @@ function tsChart() {
   }, true);
   const span = (k) => { const r = runsOf(T.basis, (b) => b.split("+").includes(k)); return r.length ? [xs[r[0][0]], xs[r[r.length - 1][1]]] : null; };
   const rng = (r) => (r[0] === r[1] ? monthYear(r[0]) : `${monthYear(r[0])}–${monthYear(r[1])}`);
-  const rep = span("reported"), es = span("estimated"), si = span("site");
+  const rep = span("reported"), es = est.length ? [xs[est[0][0]], xs[est[est.length - 1][1]]] : null, si = span("site");
   $("ts-note").textContent = `Estimated OpenRouter spend across all labs in each complete calendar month, without bring-your-own-key spend; ${monthYear(xs[last])}: ${usd(T.spend[last])}. ` +
     (rep ? `${rng(rep)}: spend OpenRouter reported. ` : "") +
     (es ? `Shaded ${rng(es)}: estimated from each lab's weekly tokens times its estimated $/token, so the level is less certain. ` : "") +
