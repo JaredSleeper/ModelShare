@@ -104,6 +104,18 @@ def test_monthly_spreads_weeks_and_switches_to_live_days():
     assert round(feb["labs"]["anthropic"]) == 40 and feb["labs"]["google"] == 130.0
 
 
+def test_monthly_total_sums_labs():
+    months = [
+        {"month": "2025-01", "basis": "reported", "labs": {"openai": 1.004, "google": 2.0}},
+        {"month": "2025-02", "basis": "site", "labs": {}},
+    ]
+    assert compute.monthly_total(months) == {
+        "months": ["2025-01", "2025-02"],
+        "spend": [3.0, 0],
+        "basis": ["reported", "site"],
+    }
+
+
 def test_estimate_file_covers_gap_until_live_data():
     rows = archive.load(archive.ESTIMATE_FILE)
     weeks = sorted({r["week"] for r in rows})
