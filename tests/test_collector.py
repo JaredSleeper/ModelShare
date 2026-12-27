@@ -320,10 +320,12 @@ async def test_rescale_inflated_days_brings_spend_back_to_list_price(monkeypatch
             "TRUNCATE snapshots, daily, runs, day_rank_shares RESTART IDENTITY"
         )
         rows = [
+            ("2026-10-01", "anthropic/a", 10.0, 13.0),
             ("2026-11-10", "anthropic/a", 10.0, 11.0),
             ("2026-11-10", "openai/o", 10.0, 10.0),
             ("2026-11-27", "anthropic/a", 10.0, 30.0),
             ("2026-11-27", "openai/o", 10.0, 20.0),
+            ("2026-12-14", "fish/voice", 0.1, 0.1),
         ]
         await connection.executemany(
             """
@@ -334,13 +336,22 @@ async def test_rescale_inflated_days_brings_spend_back_to_list_price(monkeypatch
             """,
             [(date.fromisoformat(d), s, e, v) for d, s, e, v in rows],
         )
-        await collector._rescale_inflated_days(connection)
-        await collector._rescale_inflated_days(connection)
+        bundle = {"models": [{"id": "fish/voice", "pricing": {"prompt": "1.2"}}]}
+        await collector._rescale_inflated_days(connection, bundle)
+        await collector._rescale_inflated_days(connection, bundle)
         got = {
             (r["date"].isoformat(), r["permaslug"]): r["spend_usd"]
             for r in await connection.fetch("SELECT * FROM daily")
         }
+        await connection.execute("UPDATE daily SET est_usd = 0 WHERE permaslug = 'fish/voice'")
+        await connection.execute("UPDATE daily SET spend_usd = 40 WHERE date = '2026-11-27'")
+        await collector._rescale_inflated_days(connection, bundle)
+        untouched = await connection.fetchval(
+            "SELECT sum(spend_usd) FROM daily WHERE date = '2026-11-27'"
+        )
     await db.close_pool()
+    assert untouched == 80.0
+    assert got[("2026-10-01", "anthropic/a")] == 13.0
     assert got[("2026-11-10", "anthropic/a")] == 11.0
     assert got[("2026-11-27", "anthropic/a")] == pytest.approx(12.0)
     assert got[("2026-11-27", "openai/o")] == pytest.approx(8.0)
