@@ -410,6 +410,7 @@ def payload(bundle: dict, rows: list[dict]) -> dict:
         "apps": _apps(feeds.get("apps")),
         "history": history(_archive_rows(), rows, cat),
         "model_monthly": model_monthly(_archive_rows(), _model_estimate_rows(), rows, cat),
+        "monthly_total": monthly_total(monthly(_archive_rows(), _estimate_rows(), rows, 120)),
         "lab_meta": {k: {"name": v[0], "color": v[1]} for k, v in LABS.items()}
         | {"other": {"name": OTHER[1], "color": OTHER[2]}},
     }
@@ -613,7 +614,7 @@ def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dic
     for d in [d for d in daily if d >= live_days[0]]:
         del daily[d], basis[d]
     for r in live:
-        daily[r["date"]][lab_of(r["author"] or author_of(r["permaslug"]))] += float(
+        daily[r["date"]][lab_of(r.get("author") or author_of(r["permaslug"]))] += float(
             r["spend_usd"] or 0
         )
         basis[r["date"]] = "site"
@@ -640,6 +641,15 @@ def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dic
             }
         )
     return out[::-1]
+
+
+def monthly_total(months: list[dict]) -> dict:
+    """All labs' spend summed for each month of `monthly`."""
+    return {
+        "months": [m["month"] for m in months],
+        "spend": [round(sum(m["labs"].values()), 2) for m in months],
+        "basis": [m["basis"] for m in months],
+    }
 
 
 MODEL_BASIS = ("reported", "interpolated", "estimated", "site")
