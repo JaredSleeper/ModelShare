@@ -77,10 +77,18 @@ def _prices(bundle: dict) -> dict[str, dict]:
     return out
 
 
+# Realtime voice and transcription models are listed at a price per second or minute
+# of audio; no per-token price comes near $1,000 per million.
+MAX_TOKEN_PRICE = 1e-3
+
+
 def list_cost(row: dict, price: dict) -> float:
     """List-price cost of the tokens OpenRouter bills; bring-your-own-key tokens are
-    left out, with cached input assumed to split in proportion."""
+    left out, with cached input assumed to split in proportion. Models not priced per
+    token cost nothing here and get their spend from their official share alone."""
     pp, cp = _f(price.get("prompt")), _f(price.get("completion"))
+    if max(pp, cp) > MAX_TOKEN_PRICE:
+        return 0.0
     cr = _f(price.get("input_cache_read")) if price.get("input_cache_read") else pp
     prompt = int(row.get("prompt") or 0)
     cached = min(int(row.get("cached") or 0), prompt)
