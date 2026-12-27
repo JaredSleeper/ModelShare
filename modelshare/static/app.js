@@ -562,7 +562,9 @@ const TS = { log: false };
 function tsChart() {
   const T = D.trailing_total;
   if (!T || !T.dates.length) { $("ts-note").textContent = "No spend data yet."; return; }
-  const xs = T.dates, last = T.spend.findLastIndex((v) => v != null);
+  const xs = T.dates;
+  let last = xs.length - 1;
+  while (last > 0 && T.spend[last] == null) last--;
   const start = (i) => short(new Date(day(xs[i]) - 6 * 864e5).toISOString().slice(0, 10));
   const est = runsOf(T.basis, (b) => (b || "").split("+").includes("estimated")).filter(([a, b]) => b - a >= 60);
   const c = mk("ts-chart");
