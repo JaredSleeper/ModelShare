@@ -600,7 +600,24 @@ function tsChart() {
     "Before this site's own data, weekly totals are spread evenly over their 7 days, so the line only shows week-to-week changes.";
 }
 
-function renderAll() { mainChart(); labsTable(); mixChart(); launchChart(); taskChart(); modelsTable(); appsTable(); ocChart(); mtdTable(); mmChart(); tsChart(); }
+const LM_LABS = ["openai", "anthropic", "google"];
+function lmTable() {
+  const M = D.lab_monthly || [];
+  if (!M.length) { $("lm-note").textContent = "No monthly spend yet."; return; }
+  const name = (id) => (D.lab_meta[id] || {}).name || id;
+  const color = (id) => (D.lab_meta[id] || {}).color || "#999";
+  const label = (m) => {
+    const d = day(m.month + "-01"), mon = d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+    const full = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+    return m.days < full ? `${mon} <span class="muted">(1–${m.days}, to date)</span>` : mon;
+  };
+  const rows = M.slice().reverse().map((m) =>
+    `<tr><td class="l">${label(m)}</td>${LM_LABS.map((k) => `<td>${usd(m.labs[k] || 0)}</td>`).join("")}<td class="l muted">${esc(basisText(m.basis))}</td></tr>`);
+  $("lm").innerHTML = `<thead><tr><th class="l">Month</th>${LM_LABS.map((k) => `<th><span class="dot" style="background:${color(k)}"></span>${esc(name(k))}</th>`).join("")}<th class="l">Basis</th></tr></thead><tbody>${rows.join("")}</tbody>`;
+  $("lm-note").textContent = "List-price estimates without bring-your-own-key spend, on the same basis as the monthly download and the trailing spend chart above. The current month runs through the last complete UTC day.";
+}
+
+function renderAll() { mainChart(); labsTable(); mixChart(); launchChart(); taskChart(); modelsTable(); appsTable(); ocChart(); mtdTable(); mmChart(); tsChart(); lmTable(); }
 
 function wire() {
   document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
