@@ -655,10 +655,9 @@ def monthly(
     end = date.fromisoformat(live_days[-1]) + timedelta(days=1)
     month = date(end.year, end.month, 1)
     out = []
-    if to_date and end > month:
-        out.append(
-            row(month, [(month + timedelta(days=j)).isoformat() for j in range(end.day - 1)])
-        )
+    span = [(month + timedelta(days=j)).isoformat() for j in range(end.day - 1)]
+    if to_date and span and all(s in basis for s in span):
+        out.append(row(month, span))
     for _ in range(months):
         last = month - timedelta(days=1)
         month = date(last.year, last.month, 1)
