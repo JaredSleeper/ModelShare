@@ -114,6 +114,8 @@ def test_monthly_to_date_adds_the_current_partial_month():
     (feb,) = compute.monthly([], est, live, to_date=True)
     assert feb["month"] == "2025-02" and feb["days"] == 10 and feb["basis"] == "site"
     assert feb["labs"] == {"google": 10.0}
+    gap = [r for r in live if r["date"] != "2025-02-05"]
+    assert compute.monthly([], est, gap, to_date=True) == []
 
 
 def test_trailing_total_sums_seven_days_across_bases():
