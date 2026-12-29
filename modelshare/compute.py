@@ -419,6 +419,7 @@ def payload(bundle: dict, rows: list[dict]) -> dict:
         "history": history(_archive_rows(), rows, cat),
         "model_monthly": model_monthly(_archive_rows(), _model_estimate_rows(), rows, cat),
         "trailing_total": trailing_total(_archive_rows(), _estimate_rows(), rows),
+        "lab_monthly": monthly(_archive_rows(), _estimate_rows(), rows, 12, to_date=True),
         "lab_meta": {k: {"name": v[0], "color": v[1]} for k, v in LABS.items()}
         | {"other": {"name": OTHER[1], "color": OTHER[2]}},
     }
@@ -628,34 +629,43 @@ def _daily_lab_spend(archived, estimated, live: list[dict]):
     return daily, basis, live_days
 
 
-def monthly(archived, estimated, live: list[dict], months: int = 24) -> list[dict]:
+def monthly(
+    archived, estimated, live: list[dict], months: int = 24, to_date: bool = False
+) -> list[dict]:
     """Spend by lab for each of the last `months` complete calendar months (see
-    `_daily_lab_spend`)."""
+    `_daily_lab_spend`), then, with `to_date`, the current month through the last
+    live day."""
     daily, basis, live_days = _daily_lab_spend(archived, estimated, live)
     if not live_days:
         return []
 
+    def row(month: date, span: list[str]) -> dict:
+        labs: dict[str, float] = defaultdict(float)
+        for s in span:
+            for lab, v in daily[s].items():
+                labs[lab] += v
+        kinds = {basis[s] for s in span}
+        return {
+            "month": month.isoformat()[:7],
+            "basis": "+".join(b for b in SPEND_BASIS if b in kinds),
+            "days": len(span),
+            "labs": dict(labs),
+        }
+
     end = date.fromisoformat(live_days[-1]) + timedelta(days=1)
     month = date(end.year, end.month, 1)
     out = []
+    if to_date and end > month:
+        out.append(
+            row(month, [(month + timedelta(days=j)).isoformat() for j in range(end.day - 1)])
+        )
     for _ in range(months):
         last = month - timedelta(days=1)
         month = date(last.year, last.month, 1)
         span = [(month + timedelta(days=j)).isoformat() for j in range(last.day)]
         if any(s not in basis for s in span):
             break
-        labs: dict[str, float] = defaultdict(float)
-        for s in span:
-            for lab, v in daily[s].items():
-                labs[lab] += v
-        kinds = {basis[s] for s in span}
-        out.append(
-            {
-                "month": month.isoformat()[:7],
-                "basis": "+".join(b for b in SPEND_BASIS if b in kinds),
-                "labs": dict(labs),
-            }
-        )
+        out.append(row(month, span))
     return out[::-1]
 
 

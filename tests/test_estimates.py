@@ -100,8 +100,20 @@ def test_monthly_spreads_weeks_and_switches_to_live_days():
     jan, feb = out
     assert jan["basis"] == "reported+estimated"
     assert jan["labs"]["openai"] == 50.0 and round(jan["labs"]["anthropic"]) == 520
-    assert feb == {"month": "2025-02", "basis": "estimated+site", "labs": feb["labs"]}
+    assert feb == {"month": "2025-02", "basis": "estimated+site", "days": 28, "labs": feb["labs"]}
     assert round(feb["labs"]["anthropic"]) == 40 and feb["labs"]["google"] == 130.0
+
+
+def test_monthly_to_date_adds_the_current_partial_month():
+    est = [{"week": "2025-01-27", "lab": "openai", "spend_usd": 70.0}]
+    live = [
+        {"date": f"2025-02-{d:02d}", "author": "google", "permaslug": "google/g", "spend_usd": 1.0}
+        for d in range(1, 11)
+    ]
+    assert compute.monthly([], est, live) == []
+    (feb,) = compute.monthly([], est, live, to_date=True)
+    assert feb["month"] == "2025-02" and feb["days"] == 10 and feb["basis"] == "site"
+    assert feb["labs"] == {"google": 10.0}
 
 
 def test_trailing_total_sums_seven_days_across_bases():
